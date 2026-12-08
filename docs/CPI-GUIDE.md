@@ -14,9 +14,9 @@ DCA vault, `programs/example-dca-vault`, tested against the real router in
 `crates/pipeline-tests/tests/cpi_vault.rs`.
 
 ```toml
-pipeline-cpi = "0.1"
+pipeline-cpi = "0.2"
 # Anchor programs:
-pipeline-cpi = { version = "0.1", features = ["anchor"] }
+pipeline-cpi = { version = "0.2", features = ["anchor"] }
 ```
 
 ## 1. The shape of a call
@@ -113,8 +113,20 @@ lets someone else build the transaction (a permissionless crank, a keeper) must 
 - the input and output mints are the ones it means to trade;
 - the output account is its own: `check_token_account(output, pda, mint)`. Without this,
   whoever builds the transaction can have your swap pay into their account (the
-  `the_vault_refuses_output_sent_to_someone_else` test shows the vault refusing it);
-- the amount and minimum come from your program's state, not from the caller.
+  `the_vault_refuses_output_sent_to_someone_else` test shows the vault refusing it).
+  `check_token_account` refuses mints and multisigs laid out to look like token accounts;
+- on a route, every hop's input and output accounts are its own, not only the ends. The
+  router chains hops by address (each hop spends from the previous hop's output account)
+  and never asks whose those accounts are. A middle account of someone else's that has
+  approved your PDA as its delegate passes the router's checks and keeps whatever a later
+  hop refunds or leaves unspent (`a_route_through_someone_elses_middle_account_is_refused`);
+- the amount and minimum come from your program's state, not from the caller;
+- the price. Whoever picks the market also picks the price, down to your minimum: with a
+  fixed minimum and a crank anyone may call, a cranker can buy through a market of their
+  own (or a pool they have just moved) that pays exactly the minimum and keep the rest of
+  the purchase's value. Either let only someone you trust pick the market (an owner-named
+  keeper, as the example vault does), or derive the minimum at crank time from a price
+  the caller can't move, such as an oracle's.
 
 Other things to know:
 
@@ -163,9 +175,14 @@ a calling program at height `h`:
 |---|---|
 | `h` | your program |
 | `h + 1` | the router |
-| `h + 2` | the strategy; the router's input transfer (token program); the router's event |
-| `h + 3` | the strategy's output transfer (token program); the input mint's transfer hook |
-| `h + 4` | the output mint's transfer hook |
+| `h + 2` | the strategy; the router's transfers (input, fees); the router's event |
+| `h + 3` | the strategy's transfers (output, any refund of input); the hooks of the router's transfers |
+| `h + 4` | the hook of a strategy transfer: the output mint's, or the input mint's on a refund |
+
+A strategy refunds unused input on exact-out swaps and on exact-in swaps it fills only
+partly (a launch pool's final buy, for example). That refund is a transfer of the
+input mint from inside the strategy, so a hooked input mint's hook can run at `h + 4`, as
+deep as an output mint's.
 
 Measured with the example vault as the transaction's instruction (`h = 1`):
 
@@ -173,25 +190,32 @@ Measured with the example vault as the transaction's instruction (`h = 1`):
 |---|---|---|
 | Plain SPL tokens, fee on the input or the output | strategy's output transfer | 4 |
 | Two-hop route | strategy's output transfer | 4 |
-| Hooked input mint | input mint's hook | 4 |
+| Hooked input mint, exact-in | input mint's hook | 4 |
 | Hooked output mint | output mint's hook | 5 (the limit) |
 | Output hook that calls the token program itself | the hook's call | would be 6: fails with `CallDepth`, nothing moves |
+
+And from a wallet (the router at height 1, so `h = 0`): an exact-out swap whose hooked
+input the CP strategy partly refunds runs the input mint's hook at height 4, `h + 4`
+(`a_refund_of_a_hooked_input_runs_its_hook_four_levels_down`).
 
 So:
 
 - A swap with no transfer hooks needs three levels below your program
   (`depth::SWAP_LEVELS`): it works from a top-level instruction or from a program called by
   one (`h` up to 2).
-- A swap whose output mint has a transfer hook needs four (`depth::HOOKED_SWAP_LEVELS`): it
-  works only when your program is the transaction's instruction (`h = 1`).
-- A strategy or hook that makes calls of its own needs more. The last test above shows a
-  hook whose own call works for a wallet (height 5) and fails under the vault.
+- A swap where either mint has a transfer hook needs four (`depth::HOOKED_SWAP_LEVELS`):
+  it works only when your program is the transaction's instruction (`h = 1`). Count a
+  hooked input even if you expect no refund: whether a strategy refunds is up to the
+  strategy.
+- A strategy or hook that makes calls of its own needs more. The last row of the vault table
+  shows a hook whose own call works for a wallet (height 5) and fails under the vault.
 
 `pipeline_cpi::stack_height()` returns the current height and
-`pipeline_cpi::log_stack_height("label")` logs it; `depth::swap_fits(output_hook)` says
-whether a swap fits from where your program runs. The runtime's own log lines
-(`Program <id> invoke [<height>]`) show every program's height; `cpi_vault.rs` prints them
-for each test with `--nocapture`.
+`pipeline_cpi::log_stack_height("label")` logs it; `depth::swap_fits(input_hook,
+output_hook)` says whether a swap fits from where your program runs, and
+`depth::swap_levels(input_hook, output_hook)` how many levels it needs. The runtime's own
+log lines (`Program <id> invoke [<height>]`) show every program's height; `cpi_vault.rs`
+prints them for each test with `--nocapture`.
 
 ## 7. Compute
 
@@ -199,14 +223,14 @@ Measured in LiteSVM with the constant-product example strategy:
 
 | Transaction | Compute units |
 |---|---|
-| A wallet's swap | 33,414 |
-| The vault's swap, fee on the input | 45,448 |
-| The vault's swap, fee on the output (SOL) | 44,373 |
-| The vault's two-hop route | 81,472 |
-| The vault's swap, hooked input mint (the input and the fee transfer each run the hook) | 80,016 |
-| The vault's swap, hooked output mint | 66,373 |
+| A wallet's swap | 36,340 |
+| The vault's swap, fee on the input | 48,893 |
+| The vault's swap, fee on the output (SOL) | 44,677 |
+| The vault's two-hop route | 80,585 |
+| The vault's swap, hooked input mint (the input and the fee transfer each run the hook) | 83,180 |
+| The vault's swap, hooked output mint | 75,840 |
 
-Calling through a program adds about 12,000 units for the extra invocation and the
+Calling through a program adds about 12,500 units for the extra invocation and the
 caller's own checks. Swaps with transfer hooks can pass the default 200,000-unit budget;
 request more with a ComputeBudget instruction.
 
@@ -214,18 +238,38 @@ request more with a ComputeBudget instruction.
 
 `programs/example-dca-vault` is a program-owned wallet that buys on a schedule. The owner
 creates a vault (a PDA of the program, `["vault", owner, input_mint, output_mint]`) with an
-amount per purchase, a minimum to accept for it and an interval, and funds the vault's
-token accounts. After that anyone can crank it:
+amount per purchase, a minimum to accept for it (its limit price), an interval and a
+keeper, and funds the vault's token accounts. `create` refuses a zero amount, a zero
+minimum, an interval that isn't positive and the same mint on both sides, and works even
+if someone has already sent lamports to the vault's address. Then:
 
-- `crank` with a swap: the vault's account, then a router `swap`'s accounts. The cranker
-  picks the market.
-- `crank` with a route: the vault's account, then a router `route`'s accounts.
+- `crank` with a swap: the keeper (or the owner) signs, then the vault's account, then a
+  router `swap`'s accounts. The keeper picks the market.
+- `crank` with a route: the same with a router `route`'s accounts.
 - `withdraw`: the owner moves tokens out; the vault signs the transfer.
+- `update`: the owner changes the amount, the minimum, the interval or the keeper.
 
-On each crank the vault checks the mints and that both ends are its own token accounts,
-logs its stack height, swaps its fixed amount with its own minimum through
-`pipeline-cpi`, and records the `SwapResult` (or `RouteResult`). Whatever market the
-cranker picks, the vault never accepts less than its minimum.
+On each crank the vault checks the signer is its keeper or owner and the purchase is
+due, that the mints are its own and that every token account the trade uses (both ends
+of a swap, every hop of a route) is its own. It records the purchase, logs its stack
+height, swaps its fixed amount with its own minimum through `pipeline-cpi`, and adds the
+`SwapResult` (or `RouteResult`) to its totals.
+
+The keeper is the example's answer to the price problem in section 4: the vault trusts
+its keeper to pick a fair market, the minimum limits the keeper's error only as far as
+the owner keeps it near the market with `update` (a minimum of 1 protects no better than
+0), and trusting the keeper is the real protection. The keeper also picks which of the
+vault's token accounts a purchase uses: any account the vault PDA owns, not only its
+associated token accounts, and a route's middle accounts keep whatever the next hop
+doesn't spend. Those tokens stay the owner's, and `withdraw` moves them out of any
+account the vault owns. A vault anyone could crank
+would need a minimum that follows the market without trusting the cranker, such as one
+read from an oracle at crank time; the example leaves that out to stay small.
+
+Token-2022 never passes a transfer's authority on to the mint's transfer hook as a
+signer, so a hooked mint can't use the vault's signature (on a withdrawal, or on the
+router's transfer when the vault buys) to move the vault's tokens in its other mint
+(`a_hook_cannot_spend_the_vaults_other_tokens`).
 
 Build it with `scripts/build-programs.sh example-dca-vault` and run its tests with
 `cargo test -p pipeline-tests --test cpi_vault -- --nocapture`.

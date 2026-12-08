@@ -116,3 +116,64 @@ fn a_pool_exists_once_per_mints_and_fee() {
     env.create_market((mint_a, TOKEN), (mint_b, TOKEN), 100)
         .unwrap();
 }
+
+#[test]
+fn a_pool_halts_while_a_vault_is_short_and_resumes_when_made_whole() {
+    let mut env = Env::new();
+    let mint_a = env.create_mint(&TOKEN, 6, None);
+    let mint_b = env.create_mint(&TOKEN, 6, None);
+    let market = env
+        .create_market((mint_a, TOKEN), (mint_b, TOKEN), POOL_FEE_BPS)
+        .unwrap();
+    let provider = env.funded_wallet(&market, 10_000_000_000_000);
+    env.deposit(&market, &provider, 1_000_000_000_000, 1_000_000_000_000)
+        .unwrap();
+    let trader = env.funded_wallet(&market, 1_000_000_000);
+    env.swap(&market, &trader, (0, 1), 1_000_000, 1).unwrap();
+
+    // Something other than the pool takes half of vault B: a mint's permanent delegate
+    // can, at any time. (A transfer hook can't: Token-2022 never passes it the pool's
+    // signature.) The pool still records the full reserve, which is what vault B held.
+    let vault_b = market.vaults[1];
+    let reserve_b = env.balance(&vault_b);
+    let mut account = env.svm.get_account(&vault_b).unwrap();
+    let drained = reserve_b / 2;
+    account.data[64..72].copy_from_slice(&drained.to_le_bytes());
+    env.svm.set_account(vault_b, account).unwrap();
+
+    // Trading on the recorded reserve would misprice B, so the pool refuses in both
+    // directions. (Selling B also credits nothing: `credited_input` sees no B beyond the
+    // recorded reserve.)
+    for direction in [(0, 1), (1, 0)] {
+        let error = env
+            .swap(&market, &trader, direction, 1_000_000, 1)
+            .unwrap_err();
+        assert!(error.contains("ReservesNotHeld"), "{error}");
+    }
+    // A deposit adds to the reserve what it adds to the vault, so it can't close the gap:
+    // the pool refuses it rather than take liquidity it can't trade.
+    let error = env
+        .deposit(&market, &provider, 1_000_000, 1_000_000)
+        .unwrap_err();
+    assert!(error.contains("ReservesNotHeld"), "{error}");
+
+    // Anyone can make the vault whole with a plain transfer; then the pool trades and
+    // takes deposits again.
+    let provider_b = pda::associated_token(&provider.pubkey(), &mint_b, &TOKEN);
+    let refill = spl_token_2022_interface::instruction::transfer_checked(
+        &TOKEN,
+        &provider_b,
+        &mint_b,
+        &vault_b,
+        &provider.pubkey(),
+        &[],
+        reserve_b - drained,
+        6,
+    )
+    .unwrap();
+    env.send(&[refill], &[&provider]).unwrap();
+    env.swap(&market, &trader, (0, 1), 1_000_000, 1).unwrap();
+    env.swap(&market, &trader, (1, 0), 1_000_000, 1).unwrap();
+    env.deposit(&market, &provider, 1_000_000, 1_000_000)
+        .unwrap();
+}

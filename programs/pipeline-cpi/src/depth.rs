@@ -7,16 +7,21 @@
 //!
 //! A swap through the router uses these levels below its caller, at height `h`:
 //!
-//! | height  | program                                                       |
-//! |---------|---------------------------------------------------------------|
-//! | `h`     | the calling program                                           |
-//! | `h + 1` | the router                                                    |
-//! | `h + 2` | the strategy; the router's input transfer; the router's event |
-//! | `h + 3` | the strategy's output transfer; the input mint's hook         |
-//! | `h + 4` | the output mint's transfer hook                               |
+//! | height  | program                                                                 |
+//! |---------|-------------------------------------------------------------------------|
+//! | `h`     | the calling program                                                     |
+//! | `h + 1` | the router                                                              |
+//! | `h + 2` | the strategy; the router's transfers (input, fees); the router's event  |
+//! | `h + 3` | the strategy's transfers (output, any input refund); the router's hooks |
+//! | `h + 4` | the hook of a strategy transfer: the output mint's, or the input mint's on a refund |
+//!
+//! A strategy refunds unused input on exact-out swaps and on exact-in swaps it fills only
+//! partly (a launch pool's final buy, say), so a hooked input mint can run its hook
+//! at `h + 4` just as a hooked output mint does. Whether a strategy refunds is its own
+//! business, so the budget counts a hook on either mint the same way.
 //!
 //! So a swap with no transfer hooks needs [`SWAP_LEVELS`] (3) levels below the caller
-//! and fits up to `h = 2`. A swap whose output mint has a transfer hook needs
+//! and fits up to `h = 2`. A swap where either mint has a transfer hook needs
 //! [`HOOKED_SWAP_LEVELS`] (4) and fits only at `h = 1`: the caller must be the
 //! transaction's own instruction. A strategy or hook that makes calls of its own needs
 //! more: a hook that itself invokes the token program needs a fifth level and cannot run
@@ -34,8 +39,9 @@ pub const MAX_STACK_HEIGHT: usize = 5;
 /// Levels a swap uses below its caller with no transfer hooks: the router, the strategy
 /// and the token program.
 pub const SWAP_LEVELS: usize = 3;
-/// Levels a swap uses below its caller when the output mint has a transfer hook (which
-/// runs under the strategy's transfer): one more than [`SWAP_LEVELS`].
+/// Levels a swap uses below its caller when either mint has a transfer hook: one more
+/// than [`SWAP_LEVELS`], for a hook under one of the strategy's transfers (the output, or
+/// a refund of the input).
 pub const HOOKED_SWAP_LEVELS: usize = 4;
 
 /// The current stack height: 1 for a transaction's own instruction, 2 for a program it
@@ -49,16 +55,21 @@ pub fn levels_below() -> usize {
     MAX_STACK_HEIGHT.saturating_sub(stack_height())
 }
 
-/// Whether a swap called from here fits the stack: [`HOOKED_SWAP_LEVELS`] if a transfer
-/// hook runs on the output side, else [`SWAP_LEVELS`]. A strategy that makes calls of its
-/// own needs more than this.
-pub fn swap_fits(output_hook: bool) -> bool {
-    let needed = if output_hook {
+/// The levels a swap needs below its caller: [`HOOKED_SWAP_LEVELS`] if the input or the
+/// output mint has a transfer hook, else [`SWAP_LEVELS`]. A strategy that makes calls of
+/// its own needs more than this.
+pub fn swap_levels(input_hook: bool, output_hook: bool) -> usize {
+    if input_hook || output_hook {
         HOOKED_SWAP_LEVELS
     } else {
         SWAP_LEVELS
-    };
-    levels_below() >= needed
+    }
+}
+
+/// Whether a swap called from here fits the stack, given whether its input and output
+/// mints have transfer hooks (see [`swap_levels`]).
+pub fn swap_fits(input_hook: bool, output_hook: bool) -> bool {
+    levels_below() >= swap_levels(input_hook, output_hook)
 }
 
 /// Logs `"<label>: stack height <h> of <max>"`, for debugging a program's call depth.

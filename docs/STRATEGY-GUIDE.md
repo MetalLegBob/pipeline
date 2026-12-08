@@ -313,7 +313,9 @@ Each account is `{ name, source, signer?, writable? }`. `signer` and `writable` 
 | `input:<name>` | An address the user enters |
 | `pda:<program>:<seed>,<seed>…` | A PDA. `<program>` is an address, or `strategy` for your program |
 | `ata:<owner>,<mint>` | The associated token account of `<owner>` for `<mint>`; both are sources |
+| `ata:<owner>,<mint>,<token_program>` | The same, under the token program given by a third source (such as `fixed:<address>` or `account:<name>`, or `token_program:i` in `seed`) instead of the mint's |
 | `token_program_of:<mint>` | The token program that owns the mint given by a source |
+| `account:<name>` | The address of an earlier account in the same section's `accounts`, by its `name` |
 
 A `pda:` seed is one of:
 
@@ -324,9 +326,26 @@ A `pda:` seed is one of:
 | `key:<source>` | The 32 bytes of another source's address |
 | `arg:<name>` | The Borsh encoding of the named argument. The example's `arg:fee_bps` is the two little-endian bytes the test strategy uses as its fee seed |
 
-Sources nested inside `pda:`, `ata:` and `token_program_of:` can't themselves be `pda:` or `ata:` sources. A PDA has at most 15 seeds (Solana allows 16, including the bump the SDK adds).
+Sources nested inside `pda:`, `ata:` and `token_program_of:` can't themselves be `pda:` or `ata:` sources, but they can be `account:` sources. That is how to use a derived address inside another source: list it as an account first, then refer to it by name. A vault that is the associated token account of a mint your strategy derives:
 
-For `ata:` and `token_program_of:` on a mint that isn't one of the market's, the SDK needs the mint's token program. Pass it in, or give the SDK an RPC client to look it up.
+```json
+"accounts": [
+  { "name": "bear_mint", "source": "pda:strategy:str:bear,key:market_state", "writable": true },
+  { "name": "bear_vault", "source": "ata:market_state,account:bear_mint", "writable": true }
+]
+```
+
+`account:<name>` can only refer to an account before it in the same section (`init` or `seed`), so accounts resolve in order. A reference to the account itself, a later one, an unknown name, or a name more than one account has makes the document invalid; the name must be an identifier. `market_state` can't use `account:` (it is resolved before the accounts). `decimals_of` can refer to any of the section's accounts; the TypeScript SDK's `resolveInit` and `resolveSeedAccounts` return them by name as `accountAddresses` (or call `resolveMetadataAccountList`). A PDA has at most 15 seeds (Solana allows 16, including the bump the SDK adds).
+
+For a two-part `ata:` and for `token_program_of:` on a mint that isn't one of the market's, the SDK needs the mint's token program. Pass it in, or give the SDK an RPC client to look it up. A mint your strategy creates in the same call doesn't exist yet, so nobody can look it up: name its token program in the `ata:` source instead, and the accounts resolve from the document alone:
+
+```json
+"accounts": [
+  { "name": "bear_token_program", "source": "fixed:TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" },
+  { "name": "bear_mint", "source": "pda:strategy:str:bear,key:market_state", "writable": true },
+  { "name": "bear_vault", "source": "ata:market_state,account:bear_mint,account:bear_token_program", "writable": true }
+]
+```
 
 ## 8. Testing
 

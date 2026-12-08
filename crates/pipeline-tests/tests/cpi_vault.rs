@@ -8,11 +8,18 @@
 //! - The vault's minimum is enforced on what it keeps, and the `SwapResult` /
 //!   `RouteResult` the vault reads back from the router match the balances and events.
 //! - A two-hop `route` works through the vault.
-//! - The vault refuses a trade whose output account isn't its own.
+//! - The vault refuses a trade through any token account that isn't its own: an output
+//!   sent elsewhere, a multisig shaped like its account, a route's middle account of
+//!   someone else's.
+//! - Only the keeper the owner named, or the owner, cranks; the owner changes the terms
+//!   with `update`; `create` refuses terms that let a purchase go wrong and works on an
+//!   address someone has sent lamports to.
+//! - A hostile transfer hook can't use the vault's signature to move its other tokens.
 //! - Call depth: with the vault at height 1, a transfer hook on the input runs at height
 //!   4 and one on the output at height 5, the limit, so both work. A hook that makes a
 //!   call of its own on the output side would need height 6: it works for a wallet and
-//!   fails, cleanly, through the vault.
+//!   fails, cleanly, through the vault. A strategy's refund of a hooked input runs the
+//!   hook four levels below the caller, as `pipeline_cpi::depth::swap_levels` counts.
 //!
 //! Each test prints the stack heights the runtime reported and the compute used; run with
 //! `--nocapture` to see them.
@@ -24,8 +31,9 @@ mod router_batch;
 
 use common::*;
 use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
-use pipeline_strategy_interface::fees;
+use pipeline_strategy_interface::{fees, TradeMode};
 use router_batch::*;
+use solana_account::Account;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -40,8 +48,15 @@ const AMOUNT: u64 = 1_000_000_000;
 
 /// `pipeline-cpi`'s error for a token account that isn't the expected one.
 const WRONG_TOKEN_ACCOUNT: u32 = 0x5049_5007;
-/// The vault's `TooSoon` error.
+/// The vault's errors.
+const NOT_THE_OWNER: u32 = 0xDCA2;
 const TOO_SOON: u32 = 0xDCA4;
+const NOT_THE_KEEPER: u32 = 0xDCA5;
+const BAD_TERMS: u32 = 0xDCA6;
+/// The vault's `update` instruction.
+const UPDATE: u8 = 4;
+/// The least time between purchases, for vaults whose interval doesn't matter.
+const INTERVAL: i64 = 60;
 
 // ------------------------------------------------------------------ the vault
 
@@ -51,27 +66,35 @@ struct VaultState {
     owner: Pubkey,
     input_mint: Pubkey,
     output_mint: Pubkey,
+    keeper: Pubkey,
     amount_per_swap: u64,
     min_out_per_swap: u64,
+    interval_seconds: i64,
     swaps: u64,
     total_sent: u64,
     total_received: u64,
 }
 
+/// The vault account's length.
+const VAULT_LEN: usize = 8 + 32 * 4 + 8 * 7 + 1;
+
 fn vault_state(env: &Env, vault: &Pubkey) -> VaultState {
     let data = env.account_data(vault);
+    assert_eq!(data.len(), VAULT_LEN);
     assert_eq!(&data[..8], b"dcavault");
     let key = |at: usize| Pubkey::new_from_array(data[at..at + 32].try_into().unwrap());
     let number = |i: usize| {
-        let at = 104 + 8 * i;
+        let at = 136 + 8 * i;
         u64::from_le_bytes(data[at..at + 8].try_into().unwrap())
     };
     VaultState {
         owner: key(8),
         input_mint: key(40),
         output_mint: key(72),
+        keeper: key(104),
         amount_per_swap: number(0),
         min_out_per_swap: number(1),
+        interval_seconds: number(2) as i64,
         swaps: number(4),
         total_sent: number(5),
         total_received: number(6),
@@ -81,6 +104,8 @@ fn vault_state(env: &Env, vault: &Pubkey) -> VaultState {
 /// A vault and its token accounts.
 struct Vault {
     owner: Keypair,
+    /// The keeper the owner named, who cranks the vault in these tests.
+    keeper: Keypair,
     address: Pubkey,
     input: Pubkey,
     output: Pubkey,
@@ -92,8 +117,66 @@ fn deploy_vault_program(env: &mut Env) {
         .expect("build programs first: scripts/build-programs.sh example-dca-vault");
 }
 
+fn vault_address(owner: &Pubkey, input_mint: &Pubkey, output_mint: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[
+            b"vault",
+            owner.as_ref(),
+            input_mint.as_ref(),
+            output_mint.as_ref(),
+        ],
+        &VAULT_PROGRAM_ID,
+    )
+    .0
+}
+
+/// The owner's terms, as `create` and `update` take them.
+fn terms(amount: u64, min_out: u64, interval_seconds: i64, keeper: &Pubkey) -> Vec<u8> {
+    let mut data = vec![];
+    data.extend_from_slice(&amount.to_le_bytes());
+    data.extend_from_slice(&min_out.to_le_bytes());
+    data.extend_from_slice(&interval_seconds.to_le_bytes());
+    data.extend_from_slice(keeper.as_ref());
+    data
+}
+
+fn create_ix(
+    owner: &Pubkey,
+    input_mint: &Pubkey,
+    output_mint: &Pubkey,
+    terms: &[u8],
+) -> Instruction {
+    let mut data = vec![0u8];
+    data.extend_from_slice(terms);
+    Instruction::new_with_bytes(
+        VAULT_PROGRAM_ID,
+        &data,
+        vec![
+            AccountMeta::new(*owner, true),
+            AccountMeta::new(vault_address(owner, input_mint, output_mint), false),
+            AccountMeta::new_readonly(*input_mint, false),
+            AccountMeta::new_readonly(*output_mint, false),
+            AccountMeta::new_readonly(client::SYSTEM_PROGRAM_ID, false),
+        ],
+    )
+}
+
+fn update_ix(signer: &Pubkey, vault: &Pubkey, terms: &[u8]) -> Instruction {
+    let mut data = vec![UPDATE];
+    data.extend_from_slice(terms);
+    Instruction::new_with_bytes(
+        VAULT_PROGRAM_ID,
+        &data,
+        vec![
+            AccountMeta::new_readonly(*signer, true),
+            AccountMeta::new(*vault, false),
+        ],
+    )
+}
+
 /// Creates a vault buying `output_mint` with `amount` of `input_mint` per purchase, no
-/// less than `min_out` each time, and funds it with `funding` of the input.
+/// less than `min_out` each time, cranked by a new keeper, and funds it with `funding` of
+/// the input.
 #[allow(clippy::too_many_arguments)]
 fn create_vault(
     env: &mut Env,
@@ -110,30 +193,13 @@ fn create_vault(
         deploy_vault_program(env);
     }
     let owner = env.funded_keypair();
-    let address = Pubkey::find_program_address(
-        &[
-            b"vault",
-            owner.pubkey().as_ref(),
-            input_mint.as_ref(),
-            output_mint.as_ref(),
-        ],
-        &VAULT_PROGRAM_ID,
-    )
-    .0;
-    let mut data = vec![0u8];
-    data.extend_from_slice(&amount.to_le_bytes());
-    data.extend_from_slice(&min_out.to_le_bytes());
-    data.extend_from_slice(&interval_seconds.to_le_bytes());
-    let create = Instruction::new_with_bytes(
-        VAULT_PROGRAM_ID,
-        &data,
-        vec![
-            AccountMeta::new(owner.pubkey(), true),
-            AccountMeta::new(address, false),
-            AccountMeta::new_readonly(input_mint, false),
-            AccountMeta::new_readonly(output_mint, false),
-            AccountMeta::new_readonly(client::SYSTEM_PROGRAM_ID, false),
-        ],
+    let keeper = env.funded_keypair();
+    let address = vault_address(&owner.pubkey(), &input_mint, &output_mint);
+    let create = create_ix(
+        &owner.pubkey(),
+        &input_mint,
+        &output_mint,
+        &terms(amount, min_out, interval_seconds, &keeper.pubkey()),
     );
     env.send(&[create], &[&owner]).expect("create vault");
     let input = env.create_ata(&address, &input_mint, &input_program);
@@ -143,20 +209,26 @@ fn create_vault(
     let output = env.create_ata(&address, &output_mint, &output_program);
     Vault {
         owner,
+        keeper,
         address,
         input,
         output,
     }
 }
 
-/// The vault's crank: its own account, then the router's `swap` accounts in the router's
-/// order with the vault as the trader, which the vault signs for itself. `swap` has no
-/// `extra` data, so its input-hook count is the byte before the empty `extra`'s length.
+/// The vault's crank by its keeper: the keeper, the vault's own account, then the
+/// router's `swap` accounts in the router's order with the vault as the trader, which
+/// the vault signs for itself. `swap` has no `extra` data, so its input-hook count is the
+/// byte before the empty `extra`'s length.
 fn crank_swap(vault: &Vault, swap: &Instruction) -> Instruction {
+    crank_swap_by(&vault.keeper.pubkey(), vault, swap)
+}
+
+fn crank_swap_by(cranker: &Pubkey, vault: &Vault, swap: &Instruction) -> Instruction {
     assert_eq!(swap.data[swap.data.len() - 4..], [0; 4]);
     let hooks = swap.data[swap.data.len() - 5];
     assert_eq!(swap.data[..8], client::instruction_discriminator("swap"));
-    crank(vault, swap, vec![1, hooks])
+    crank(cranker, vault, swap, vec![1, hooks])
 }
 
 fn crank_route(vault: &Vault, route: &Instruction, shapes: &[(u8, u8)]) -> Instruction {
@@ -164,11 +236,14 @@ fn crank_route(vault: &Vault, route: &Instruction, shapes: &[(u8, u8)]) -> Instr
     for (strategy_accounts, input_hook_accounts) in shapes {
         data.extend([*strategy_accounts, *input_hook_accounts]);
     }
-    crank(vault, route, data)
+    crank(&vault.keeper.pubkey(), vault, route, data)
 }
 
-fn crank(vault: &Vault, router_ix: &Instruction, data: Vec<u8>) -> Instruction {
-    let mut accounts = vec![AccountMeta::new(vault.address, false)];
+fn crank(cranker: &Pubkey, vault: &Vault, router_ix: &Instruction, data: Vec<u8>) -> Instruction {
+    let mut accounts = vec![
+        AccountMeta::new_readonly(*cranker, true),
+        AccountMeta::new(vault.address, false),
+    ];
     for meta in &router_ix.accounts {
         let mut meta = meta.clone();
         if meta.pubkey == vault.address {
@@ -290,7 +365,7 @@ fn the_vault_swaps_exact_in_with_the_fee_on_the_input() {
         TOKEN,
         AMOUNT,
         expected_out,
-        0,
+        INTERVAL,
         10 * AMOUNT,
     );
     let fee_account = pda::fee_account(&market.market, &a, &TOKEN);
@@ -300,7 +375,9 @@ fn the_vault_swaps_exact_in_with_the_fee_on_the_input() {
         &cp_swap_accounts(&market, &vault.address, &a, &vault.input, &b, &vault.output),
         &exact_in(AMOUNT, expected_out),
     );
-    let meta = env.send(&[crank_swap(&vault, &swap)], &[]).expect("crank");
+    let meta = env
+        .send(&[crank_swap(&vault, &swap)], &[&vault.keeper])
+        .expect("crank");
     report(
         "vault swap, fee on input",
         &meta.logs,
@@ -365,7 +442,7 @@ fn buying_sol_pays_the_fee_in_sol_and_the_minimum_applies_to_what_is_kept() {
         TOKEN,
         AMOUNT,
         received,
-        0,
+        INTERVAL,
         AMOUNT * 2,
     );
     let swap = |vault: &Vault, min| {
@@ -381,7 +458,10 @@ fn buying_sol_pays_the_fee_in_sol_and_the_minimum_applies_to_what_is_kept() {
             &exact_in(AMOUNT, min),
         )
     };
-    let result = env.send(&[crank_swap(&greedy, &swap(&greedy, received))], &[]);
+    let result = env.send(
+        &[crank_swap(&greedy, &swap(&greedy, received))],
+        &[&greedy.keeper],
+    );
     assert_fails_with(result, "InsufficientOutput");
     assert_eq!(env.token_balance(&greedy.input), AMOUNT * 2);
     assert_eq!(vault_state(&env, &greedy.address).swaps, 0);
@@ -395,13 +475,13 @@ fn buying_sol_pays_the_fee_in_sol_and_the_minimum_applies_to_what_is_kept() {
         TOKEN,
         AMOUNT,
         kept,
-        0,
+        INTERVAL,
         AMOUNT * 2,
     );
     let sol_fees = pda::fee_account(&market.market, &NATIVE, &TOKEN);
     let token_fees = pda::fee_account(&market.market, &token, &TOKEN);
     let meta = env
-        .send(&[crank_swap(&vault, &swap(&vault, kept))], &[])
+        .send(&[crank_swap(&vault, &swap(&vault, kept))], &[&vault.keeper])
         .expect("crank");
     report(
         "vault swap, fee on output",
@@ -432,7 +512,9 @@ fn selling_sol_pays_the_fee_on_the_input() {
     let market = sol_market(&mut env, token);
     let amount = SOL / 10;
     let out = cp_out(100 * SOL, RESERVE, amount, POOL_FEE_BPS);
-    let vault = create_vault(&mut env, NATIVE, TOKEN, token, TOKEN, amount, out, 0, SOL);
+    let vault = create_vault(
+        &mut env, NATIVE, TOKEN, token, TOKEN, amount, out, INTERVAL, SOL,
+    );
     let swap = client::swap(
         &cp_swap_accounts(
             &market,
@@ -444,7 +526,8 @@ fn selling_sol_pays_the_fee_on_the_input() {
         ),
         &exact_in(amount, out),
     );
-    env.send(&[crank_swap(&vault, &swap)], &[]).expect("crank");
+    env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper])
+        .expect("crank");
     let fee = fees::pipeline_fee(amount);
     assert_eq!(env.token_balance(&vault.input), SOL - amount - fee);
     assert_eq!(env.token_balance(&vault.output), out);
@@ -462,7 +545,17 @@ fn the_vault_refuses_output_sent_to_someone_else() {
     let a = env.create_mint(&TOKEN, 6, None, None);
     let b = env.create_mint(&TOKEN, 6, None, None);
     let market = token_market(&mut env, a, b);
-    let vault = create_vault(&mut env, a, TOKEN, b, TOKEN, AMOUNT, 1, 0, 10 * AMOUNT);
+    let vault = create_vault(
+        &mut env,
+        a,
+        TOKEN,
+        b,
+        TOKEN,
+        AMOUNT,
+        1,
+        INTERVAL,
+        10 * AMOUNT,
+    );
     let thief = env.funded_keypair();
     let thief_b = env.create_ata(&thief.pubkey(), &b, &TOKEN);
 
@@ -470,7 +563,7 @@ fn the_vault_refuses_output_sent_to_someone_else() {
         &cp_swap_accounts(&market, &vault.address, &a, &vault.input, &b, &thief_b),
         &exact_in(AMOUNT, 1),
     );
-    let result = env.send(&[crank_swap(&vault, &swap)], &[]);
+    let result = env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper]);
     assert_fails_with(result, &format!("Custom({WRONG_TOKEN_ACCOUNT})"));
     assert_eq!(env.token_balance(&vault.input), 10 * AMOUNT);
     assert_eq!(env.token_balance(&thief_b), 0);
@@ -488,15 +581,17 @@ fn purchases_wait_for_the_interval() {
         &cp_swap_accounts(&market, &vault.address, &a, &vault.input, &b, &vault.output),
         &exact_in(AMOUNT, 1),
     );
-    env.send(&[crank_swap(&vault, &swap)], &[]).expect("first");
+    env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper])
+        .expect("first");
     assert_fails_with(
-        env.send(&[crank_swap(&vault, &swap)], &[]),
+        env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper]),
         &format!("Custom({TOO_SOON})"),
     );
     let mut clock: solana_clock::Clock = env.svm.get_sysvar();
     clock.unix_timestamp += 3_600;
     env.svm.set_sysvar(&clock);
-    env.send(&[crank_swap(&vault, &swap)], &[]).expect("second");
+    env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper])
+        .expect("second");
     assert_eq!(vault_state(&env, &vault.address).swaps, 2);
 }
 
@@ -507,7 +602,7 @@ fn only_the_owner_withdraws() {
     let mut env = Env::new();
     let a = env.create_mint(&TOKEN, 6, None, None);
     let b = env.create_mint(&TOKEN, 6, None, None);
-    let vault = create_vault(&mut env, a, TOKEN, b, TOKEN, AMOUNT, 1, 0, AMOUNT);
+    let vault = create_vault(&mut env, a, TOKEN, b, TOKEN, AMOUNT, 1, INTERVAL, AMOUNT);
     let destination = env.create_ata(&vault.owner.pubkey(), &a, &TOKEN);
     let withdraw = |signer: &Pubkey| {
         let mut data = vec![3u8];
@@ -560,7 +655,7 @@ fn a_two_hop_route_through_the_vault() {
         TOKEN,
         AMOUNT,
         expected_out,
-        0,
+        INTERVAL,
         10 * AMOUNT,
     );
     let middle = env.create_ata(&vault.address, &b, &TOKEN);
@@ -578,7 +673,10 @@ fn a_two_hop_route_through_the_vault() {
     ];
     let route = client::route(&vault.address, None, &hops, AMOUNT, expected_out, 0);
     let meta = env
-        .send(&[crank_route(&vault, &route, &[(1, 0), (1, 0)])], &[])
+        .send(
+            &[crank_route(&vault, &route, &[(1, 0), (1, 0)])],
+            &[&vault.keeper],
+        )
         .expect("crank route");
     report(
         "vault route, 2 hops",
@@ -680,7 +778,7 @@ fn a_hooked_input_mint_runs_its_hook_at_height_four() {
         TOKEN,
         AMOUNT,
         out,
-        0,
+        INTERVAL,
         10 * AMOUNT,
     );
     let mut accounts = cp_swap_accounts(
@@ -694,7 +792,10 @@ fn a_hooked_input_mint_runs_its_hook_at_height_four() {
     accounts.input_hook_accounts = hook_accounts(&hooked);
     let swap = client::swap(&accounts, &exact_in(AMOUNT, out));
     let meta = env
-        .send(&[compute(400_000), crank_swap(&vault, &swap)], &[])
+        .send(
+            &[compute(400_000), crank_swap(&vault, &swap)],
+            &[&vault.keeper],
+        )
         .expect("crank with a hooked input");
     report(
         "vault swap, hooked input",
@@ -742,7 +843,7 @@ fn a_hooked_output_mint_runs_its_hook_at_height_five() {
         TOKEN_2022,
         AMOUNT,
         out,
-        0,
+        INTERVAL,
         10 * AMOUNT,
     );
     let mut accounts = cp_swap_accounts(
@@ -756,7 +857,10 @@ fn a_hooked_output_mint_runs_its_hook_at_height_five() {
     accounts.strategy_accounts.extend(hook_accounts(&hooked));
     let swap = client::swap(&accounts, &exact_in(AMOUNT, out));
     let meta = env
-        .send(&[compute(400_000), crank_swap(&vault, &swap)], &[])
+        .send(
+            &[compute(400_000), crank_swap(&vault, &swap)],
+            &[&vault.keeper],
+        )
         .expect("crank with a hooked output");
     report(
         "vault swap, hooked output",
@@ -836,7 +940,7 @@ fn an_output_hook_that_calls_out_exceeds_the_limit_under_a_program() {
         TOKEN_2022,
         AMOUNT,
         1,
-        0,
+        INTERVAL,
         10 * AMOUNT,
     );
     let mut accounts = cp_swap_accounts(
@@ -849,7 +953,10 @@ fn an_output_hook_that_calls_out_exceeds_the_limit_under_a_program() {
     );
     accounts.strategy_accounts.extend(refill_accounts.clone());
     let swap = client::swap(&accounts, &exact_in(AMOUNT, 1));
-    let result = env.send(&[compute(400_000), crank_swap(&vault, &swap)], &[]);
+    let result = env.send(
+        &[compute(400_000), crank_swap(&vault, &swap)],
+        &[&vault.keeper],
+    );
     let failed = result.as_ref().expect_err("the vault's crank must fail");
     report(
         "vault swap, output hook calling out",
@@ -893,4 +1000,637 @@ fn an_output_hook_that_calls_out_exceeds_the_limit_under_a_program() {
     assert_eq!(max_height(&meta.logs), 5);
     assert_eq!(env.token_balance(&stash), 0);
     assert_eq!(env.token_balance(&target), 1_000);
+}
+
+/// A strategy that refunds unused input transfers the input mint itself, one level below
+/// the router's own transfers, so a hooked input mint's hook can run as deep as an output
+/// mint's: four levels below the caller, which `pipeline_cpi::depth::swap_levels` counts.
+/// Here a wallet's exact-out swap (the router at height 1, below the transaction) gets a
+/// refund from the CP strategy and the input mint's hook runs at height 4. Under a
+/// program at height 2 it would need height 6.
+#[test]
+fn a_refund_of_a_hooked_input_runs_its_hook_four_levels_down() {
+    let mut env = Env::new();
+    let hooked = hooked_mint(&mut env);
+    let plain = env.create_mint(&TOKEN, 6, None, None);
+    let market = setup_cp_market_with_mints(
+        &mut env,
+        hooked,
+        TOKEN_2022,
+        plain,
+        TOKEN,
+        RESERVE,
+        RESERVE,
+        POOL_FEE_BPS,
+        hook_accounts(&hooked),
+    );
+    let (trader, trader_in) = env.trader_with(&hooked, &TOKEN_2022, 10 * AMOUNT);
+    let trader_out = env.create_ata(&trader.pubkey(), &plain, &TOKEN);
+    let needed = cp_in(RESERVE, RESERVE, AMOUNT, POOL_FEE_BPS);
+    let mut accounts = cp_swap_accounts(
+        &market,
+        &trader.pubkey(),
+        &hooked,
+        &trader_in,
+        &plain,
+        &trader_out,
+    );
+    accounts.input_hook_accounts = hook_accounts(&hooked);
+    // The strategy's refund transfer needs the hook's accounts too.
+    accounts.strategy_accounts.extend(hook_accounts(&hooked));
+    let args = client::SwapArgs {
+        mode: TradeMode::ExactOut,
+        amount_in: 2 * needed,
+        amount_out: AMOUNT,
+        min_amount_out: AMOUNT,
+        integrator_fee_bps: 0,
+        input_hook_accounts: 0,
+        extra: vec![],
+    };
+    let meta = env
+        .send(
+            &[compute(400_000), client::swap(&accounts, &args)],
+            &[&trader],
+        )
+        .expect("exact-out swap with a refund");
+    report(
+        "wallet exact-out, hooked input refunded",
+        &meta.logs,
+        meta.compute_units_consumed,
+    );
+
+    assert_eq!(env.token_balance(&trader_out), AMOUNT);
+    assert_eq!(swap_events(&meta).pop().unwrap().net_sent, needed);
+    let heights = deepest(&meta.logs);
+    assert!(
+        heights.contains(&("test hook".to_string(), 4)),
+        "{heights:?}"
+    );
+    // Levels used below the transaction (height 0).
+    let levels = max_height(&meta.logs);
+    assert_eq!(levels, pipeline_cpi::depth::swap_levels(true, false));
+    assert!(levels > pipeline_cpi::depth::SWAP_LEVELS);
+}
+
+// ------------------------------------------------------------------ the keeper
+
+fn advance(env: &mut Env, seconds: i64) {
+    let mut clock: solana_clock::Clock = env.svm.get_sysvar();
+    clock.unix_timestamp += seconds;
+    env.svm.set_sysvar(&clock);
+}
+
+/// Whoever picks the market picks the price, down to the vault's minimum. A stranger
+/// could otherwise crank the vault through a market of their own that pays just the
+/// minimum (here a pool that keeps 90% of every trade) and keep the rest of the
+/// purchase's value. Only the keeper the owner named, or the owner, may crank.
+#[test]
+fn only_the_keeper_or_the_owner_cranks() {
+    let mut env = Env::new();
+    let a = env.create_mint(&TOKEN, 6, None, None);
+    let b = env.create_mint(&TOKEN, 6, None, None);
+    let fair = token_market(&mut env, a, b);
+    let greedy = setup_cp_market_with_mints(
+        &mut env,
+        a,
+        TOKEN,
+        b,
+        TOKEN,
+        RESERVE,
+        RESERVE,
+        9_000,
+        vec![],
+    );
+    let fair_out = cp_out(RESERVE, RESERVE, AMOUNT, POOL_FEE_BPS);
+    // A loose limit: the greedy market meets it.
+    let min_out = cp_out(RESERVE, RESERVE, AMOUNT, 9_000);
+    let vault = create_vault(
+        &mut env,
+        a,
+        TOKEN,
+        b,
+        TOKEN,
+        AMOUNT,
+        min_out,
+        INTERVAL,
+        10 * AMOUNT,
+    );
+    let through = |market: &CpMarket| {
+        client::swap(
+            &cp_swap_accounts(market, &vault.address, &a, &vault.input, &b, &vault.output),
+            &exact_in(AMOUNT, min_out),
+        )
+    };
+
+    let stranger = env.funded_keypair();
+    let result = env.send(
+        &[crank_swap_by(&stranger.pubkey(), &vault, &through(&greedy))],
+        &[&stranger],
+    );
+    assert_fails_with(result, &format!("Custom({NOT_THE_KEEPER})"));
+    // The keeper's address without its signature is refused too.
+    let mut unsigned = crank_swap(&vault, &through(&greedy));
+    unsigned.accounts[0].is_signer = false;
+    assert_fails_with(
+        env.send(&[unsigned], &[]),
+        &format!("Custom({NOT_THE_KEEPER})"),
+    );
+    assert_eq!(env.token_balance(&vault.input), 10 * AMOUNT);
+    assert_eq!(vault_state(&env, &vault.address).swaps, 0);
+
+    // The keeper buys through the fair market.
+    env.send(&[crank_swap(&vault, &through(&fair))], &[&vault.keeper])
+        .expect("keeper crank");
+    assert_eq!(env.token_balance(&vault.output), fair_out);
+
+    // So can the owner, once the interval has passed.
+    advance(&mut env, INTERVAL);
+    env.send(
+        &[crank_swap_by(
+            &vault.owner.pubkey(),
+            &vault,
+            &through(&fair),
+        )],
+        &[&vault.owner],
+    )
+    .expect("owner crank");
+    assert_eq!(vault_state(&env, &vault.address).swaps, 2);
+}
+
+/// The owner keeps the limit near the market, and can replace the keeper, with `update`.
+/// Nobody else can change the terms, and the same checks as `create` apply.
+#[test]
+fn the_owner_updates_the_terms() {
+    let mut env = Env::new();
+    let a = env.create_mint(&TOKEN, 6, None, None);
+    let b = env.create_mint(&TOKEN, 6, None, None);
+    let market = token_market(&mut env, a, b);
+    let out = cp_out(RESERVE, RESERVE, AMOUNT, POOL_FEE_BPS);
+    let vault = create_vault(
+        &mut env,
+        a,
+        TOKEN,
+        b,
+        TOKEN,
+        AMOUNT,
+        1,
+        INTERVAL,
+        10 * AMOUNT,
+    );
+    let owner = vault.owner.pubkey();
+    let new_keeper = env.funded_keypair();
+    let keeper = new_keeper.pubkey();
+    let too_tight = terms(AMOUNT, out + 1, 2 * INTERVAL, &keeper);
+
+    let stranger = env.funded_keypair();
+    assert_fails_with(
+        env.send(
+            &[update_ix(&stranger.pubkey(), &vault.address, &too_tight)],
+            &[&stranger],
+        ),
+        &format!("Custom({NOT_THE_OWNER})"),
+    );
+    for bad in [
+        terms(0, out, INTERVAL, &keeper),
+        terms(AMOUNT, 0, INTERVAL, &keeper),
+        terms(AMOUNT, out, 0, &keeper),
+    ] {
+        assert_fails_with(
+            env.send(&[update_ix(&owner, &vault.address, &bad)], &[&vault.owner]),
+            &format!("Custom({BAD_TERMS})"),
+        );
+    }
+    env.send(
+        &[update_ix(&owner, &vault.address, &too_tight)],
+        &[&vault.owner],
+    )
+    .expect("update");
+    let state = vault_state(&env, &vault.address);
+    assert_eq!(state.keeper, keeper);
+    assert_eq!(state.min_out_per_swap, out + 1);
+    assert_eq!(state.interval_seconds, 2 * INTERVAL);
+
+    let swap = client::swap(
+        &cp_swap_accounts(&market, &vault.address, &a, &vault.input, &b, &vault.output),
+        &exact_in(AMOUNT, 1),
+    );
+    // The old keeper is out.
+    assert_fails_with(
+        env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper]),
+        &format!("Custom({NOT_THE_KEEPER})"),
+    );
+    // The new one is held to the new limit, which this market can't meet.
+    assert_fails_with(
+        env.send(&[crank_swap_by(&keeper, &vault, &swap)], &[&new_keeper]),
+        "InsufficientOutput",
+    );
+    assert_eq!(env.token_balance(&vault.input), 10 * AMOUNT);
+
+    // At the market's price it buys.
+    let at_market = terms(AMOUNT, out, 2 * INTERVAL, &keeper);
+    env.send(
+        &[update_ix(&owner, &vault.address, &at_market)],
+        &[&vault.owner],
+    )
+    .expect("update");
+    env.send(&[crank_swap_by(&keeper, &vault, &swap)], &[&new_keeper])
+        .expect("crank");
+    assert_eq!(env.token_balance(&vault.output), out);
+}
+
+// ---------------------------------------------------------------------- create
+
+/// `create` refuses terms that let a purchase go wrong: a zero amount; a zero minimum
+/// (a market could keep the whole purchase and pay nothing); an interval that isn't
+/// positive (the vault could spend everything in one transaction), including one above
+/// `i64::MAX` sent as a `u64`, which reads as negative; and the same mint on both sides.
+/// Nothing is created.
+#[test]
+fn create_refuses_bad_terms() {
+    let mut env = Env::new();
+    deploy_vault_program(&mut env);
+    let a = env.create_mint(&TOKEN, 6, None, None);
+    let b = env.create_mint(&TOKEN, 6, None, None);
+    let owner = env.funded_keypair();
+    let keeper = Pubkey::new_unique();
+    let cases = [
+        (b, terms(0, 1, INTERVAL, &keeper)),
+        (b, terms(AMOUNT, 0, INTERVAL, &keeper)),
+        (b, terms(AMOUNT, 1, 0, &keeper)),
+        (b, terms(AMOUNT, 1, -1, &keeper)),
+        // The bytes of 2^63 as a u64.
+        (b, terms(AMOUNT, 1, i64::MIN, &keeper)),
+        (a, terms(AMOUNT, 1, INTERVAL, &keeper)),
+    ];
+    for (output_mint, terms) in cases {
+        let create = create_ix(&owner.pubkey(), &a, &output_mint, &terms);
+        assert_fails_with(
+            env.send(&[create], &[&owner]),
+            &format!("Custom({BAD_TERMS})"),
+        );
+        let address = vault_address(&owner.pubkey(), &a, &output_mint);
+        assert!(env.svm.get_account(&address).is_none());
+    }
+
+    // The smallest valid terms are accepted.
+    let create = create_ix(&owner.pubkey(), &a, &b, &terms(1, 1, 1, &keeper));
+    env.send(&[create], &[&owner]).expect("create");
+    let state = vault_state(&env, &vault_address(&owner.pubkey(), &a, &b));
+    assert_eq!(
+        (
+            state.amount_per_swap,
+            state.min_out_per_swap,
+            state.interval_seconds
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(state.keeper, keeper);
+    assert_eq!((state.input_mint, state.output_mint), (a, b));
+}
+
+/// The vault's address is public, so anyone can send it lamports before the owner
+/// creates it, and the system program's `CreateAccount` refuses an address that holds
+/// any. `create` still works: the owner pays only what rent exemption still needs, and
+/// the vault allocates and assigns its account itself.
+#[test]
+fn create_works_on_an_address_someone_sent_lamports_to() {
+    let mut env = Env::new();
+    deploy_vault_program(&mut env);
+    let a = env.create_mint(&TOKEN, 6, None, None);
+    let b = env.create_mint(&TOKEN, 6, None, None);
+    let rent = env.svm.minimum_balance_for_rent_exemption(VAULT_LEN);
+    let griefer = env.funded_keypair();
+    // Less than the vault's rent (the least an empty account can hold), and more.
+    let smallest = env.svm.minimum_balance_for_rent_exemption(0);
+    for prefund in [smallest, rent + 1_000] {
+        let owner = env.funded_keypair();
+        let address = vault_address(&owner.pubkey(), &a, &b);
+        let transfer = client::wallet::system_transfer(&griefer.pubkey(), &address, prefund);
+        env.send(&[transfer], &[&griefer]).expect("prefund");
+
+        let before = env.lamports(&owner.pubkey());
+        let create = create_ix(
+            &owner.pubkey(),
+            &a,
+            &b,
+            &terms(AMOUNT, 1, INTERVAL, &owner.pubkey()),
+        );
+        env.send(&[create], &[&owner])
+            .expect("create on a prefunded address");
+        assert_eq!(
+            before - env.lamports(&owner.pubkey()),
+            rent.saturating_sub(prefund)
+        );
+        assert_eq!(env.lamports(&address), rent.max(prefund));
+        assert_eq!(
+            env.svm.get_account(&address).unwrap().owner,
+            VAULT_PROGRAM_ID
+        );
+        let state = vault_state(&env, &address);
+        assert_eq!(state.owner, owner.pubkey());
+        assert_eq!(state.swaps, 0);
+    }
+}
+
+// -------------------------------------------------------------- whose accounts
+
+/// The router chains a route's hops by address (each hop spends from the previous hop's
+/// output account) and never asks whose that account is. An account of someone else's
+/// that has approved the vault as its delegate would work as the middle of the route,
+/// and whatever the second hop leaves in it (here the rounding left after the second
+/// hop's fee, or a strategy's refund) would be theirs. The vault checks every hop's
+/// accounts are its own.
+#[test]
+fn a_route_through_someone_elses_middle_account_is_refused() {
+    let mut env = Env::new();
+    let a = env.create_mint(&TOKEN, 6, None, None);
+    let b = env.create_mint(&TOKEN, 6, None, None);
+    let c = env.create_mint(&TOKEN, 6, None, None);
+    let ab = token_market(&mut env, a, b);
+    let bc = token_market(&mut env, b, c);
+    let vault = create_vault(
+        &mut env,
+        a,
+        TOKEN,
+        c,
+        TOKEN,
+        AMOUNT,
+        1,
+        INTERVAL,
+        10 * AMOUNT,
+    );
+    let thief = env.funded_keypair();
+    let thief_b = env.create_ata(&thief.pubkey(), &b, &TOKEN);
+    let approve = spl_token_interface::instruction::approve(
+        &TOKEN,
+        &thief_b,
+        &vault.address,
+        &thief.pubkey(),
+        &[],
+        u64::MAX,
+    )
+    .unwrap();
+    env.send(&[approve], &[&thief]).expect("approve the vault");
+
+    let hops = [
+        client::RouteHopSpec {
+            accounts: cp_swap_accounts(&ab, &vault.address, &a, &vault.input, &b, &thief_b),
+            fee_side: client::FeeSide::Input,
+            extra: vec![],
+        },
+        client::RouteHopSpec {
+            accounts: cp_swap_accounts(&bc, &vault.address, &b, &thief_b, &c, &vault.output),
+            fee_side: client::FeeSide::Input,
+            extra: vec![],
+        },
+    ];
+    let route = client::route(&vault.address, None, &hops, AMOUNT, 1, 0);
+    let result = env.send(
+        &[crank_route(&vault, &route, &[(1, 0), (1, 0)])],
+        &[&vault.keeper],
+    );
+    assert_fails_with(result, &format!("Custom({WRONG_TOKEN_ACCOUNT})"));
+    assert_eq!(env.token_balance(&vault.input), 10 * AMOUNT);
+    assert_eq!(env.token_balance(&vault.output), 0);
+    assert_eq!(env.token_balance(&thief_b), 0);
+}
+
+/// Writes an initialised SPL Token mint at `address`, with the admin as its authority.
+fn write_mint(env: &mut Env, address: &Pubkey, decimals: u8) {
+    let mut data = vec![0u8; 82];
+    data[..4].copy_from_slice(&1u32.to_le_bytes());
+    data[4..36].copy_from_slice(env.admin.pubkey().as_ref());
+    data[44] = decimals;
+    data[45] = 1;
+    let lamports = env.svm.minimum_balance_for_rent_exemption(data.len());
+    env.svm
+        .set_account(
+            *address,
+            Account {
+                lamports,
+                data,
+                owner: TOKEN,
+                executable: false,
+                rent_epoch: 0,
+            },
+        )
+        .unwrap();
+}
+
+/// A multisig of SPL Token or Token-2022 is 355 bytes whose creator picks every byte: a
+/// threshold, a signer count and an initialised flag, then eleven signer keys. With a
+/// mint whose address starts with a valid header (ground for; chosen here) and signer
+/// keys that spell out the rest, a real multisig reads like the vault's own token account
+/// at every offset `check_token_account` looks at. Its length gives it away.
+#[test]
+fn a_multisig_shaped_like_the_vaults_output_account_is_refused() {
+    let mut env = Env::new();
+    let a = env.create_mint(&TOKEN, 6, None, None);
+    let mut mint_bytes = Pubkey::new_unique().to_bytes();
+    // Threshold 1, eleven signers, initialised.
+    mint_bytes[..3].copy_from_slice(&[1, 11, 1]);
+    let shaped = Pubkey::new_from_array(mint_bytes);
+    write_mint(&mut env, &shaped, 6);
+    let market = token_market(&mut env, a, shaped);
+    let vault = create_vault(
+        &mut env,
+        a,
+        TOKEN,
+        shaped,
+        TOKEN,
+        AMOUNT,
+        1,
+        INTERVAL,
+        10 * AMOUNT,
+    );
+
+    // The bytes a token account of the vault's in that mint would have where the check
+    // looks: the mint, the vault as owner, a non-zero state and Token-2022's
+    // account-type byte for an account.
+    let mut shape = vec![0u8; 355];
+    shape[..32].copy_from_slice(shaped.as_ref());
+    shape[32..64].copy_from_slice(vault.address.as_ref());
+    shape[108] = 1;
+    shape[165] = 2;
+    let multisig = Pubkey::new_unique();
+    let lamports = env.svm.minimum_balance_for_rent_exemption(355);
+    env.svm
+        .set_account(
+            multisig,
+            Account {
+                lamports,
+                data: vec![0; 355],
+                owner: TOKEN,
+                executable: false,
+                rent_epoch: 0,
+            },
+        )
+        .unwrap();
+    // SPL Token's InitializeMultisig2 (19): the threshold, then the signers as accounts.
+    let mut accounts = vec![AccountMeta::new(multisig, false)];
+    accounts.extend(shape[3..].chunks(32).map(|key| {
+        AccountMeta::new_readonly(Pubkey::new_from_array(key.try_into().unwrap()), false)
+    }));
+    let initialize = Instruction::new_with_bytes(TOKEN, &[19, 1], accounts);
+    env.send(&[initialize], &[]).expect("initialize multisig");
+    assert_eq!(env.account_data(&multisig), shape);
+
+    let swap = client::swap(
+        &cp_swap_accounts(
+            &market,
+            &vault.address,
+            &a,
+            &vault.input,
+            &shaped,
+            &multisig,
+        ),
+        &exact_in(AMOUNT, 1),
+    );
+    assert_fails_with(
+        env.send(&[crank_swap(&vault, &swap)], &[&vault.keeper]),
+        &format!("Custom({WRONG_TOKEN_ACCOUNT})"),
+    );
+    assert_eq!(env.token_balance(&vault.input), 10 * AMOUNT);
+}
+
+// ----------------------------------------------------------------- hostile hooks
+
+/// The refill hook's `Execute` discriminator, which keys its account list.
+const EXECUTE: [u8; 8] = [105, 37, 101, 197, 75, 251, 102, 26];
+
+/// Writes the refill hook's account list for `mint`: (address, signer, writable) entries.
+/// On every transfer the hook moves all of entry 0 to entry 2 with entry 1 as the
+/// authority; with no entries it does nothing.
+fn refill_list(env: &mut Env, mint: &Pubkey, entries: &[(Pubkey, bool, bool)]) {
+    let mut tlv = EXECUTE.to_vec();
+    tlv.extend_from_slice(&(4 + 35 * entries.len() as u32).to_le_bytes());
+    tlv.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (address, signer, writable) in entries {
+        tlv.push(0);
+        tlv.extend_from_slice(address.as_ref());
+        tlv.push(*signer as u8);
+        tlv.push(*writable as u8);
+    }
+    let lamports = env.svm.minimum_balance_for_rent_exemption(tlv.len());
+    env.svm
+        .set_account(
+            validation(mint, &REFILL_HOOK_ID),
+            Account {
+                lamports,
+                data: tlv,
+                owner: REFILL_HOOK_ID,
+                executable: false,
+                rent_epoch: 0,
+            },
+        )
+        .unwrap();
+}
+
+/// The hook accounts a transfer of `mint` passes for `entries`.
+fn refill_accounts(mint: &Pubkey, entries: &[(Pubkey, bool, bool)]) -> Vec<AccountMeta> {
+    let mut accounts = vec![
+        AccountMeta::new_readonly(REFILL_HOOK_ID, false),
+        AccountMeta::new_readonly(validation(mint, &REFILL_HOOK_ID), false),
+    ];
+    accounts.extend(entries.iter().map(|(address, _, writable)| AccountMeta {
+        pubkey: *address,
+        is_signer: false,
+        is_writable: *writable,
+    }));
+    accounts
+}
+
+fn assert_privilege_refused(result: TxResult) {
+    let failed = result.expect_err("the hook must not be able to use the vault's signature");
+    let logs = failed.meta.logs.join("\n");
+    assert!(
+        logs.contains("signer privilege escalated"),
+        "expected the runtime to refuse the hook's use of the signature:\n{logs}"
+    );
+}
+
+/// The vault PDA owns token accounts in both of its mints and signs transfers of a
+/// hooked mint: its withdrawals, and the router's input transfer when it buys. A hook
+/// that could reuse that signature could empty the vault's account in the other mint.
+/// Token-2022 calls a hook with the transfer's authority as a non-signer and demotes
+/// every extra account to a non-signer, so the runtime refuses the hook's transfer and
+/// nothing moves. The hostile hook lists the vault's other account, the vault (as a
+/// signer, the most a list can ask for) and an attacker's account.
+#[test]
+fn a_hook_cannot_spend_the_vaults_other_tokens() {
+    let mut env = Env::new();
+    env.svm
+        .add_program_from_file(REFILL_HOOK_ID, sbf_dir().join("test_hook_refill.so"))
+        .unwrap();
+    let hooked = env.create_mint(&TOKEN_2022, 6, None, Some(REFILL_HOOK_ID));
+    let plain = env.create_mint(&TOKEN, 6, None, None);
+    // A harmless list while liquidity goes in.
+    refill_list(&mut env, &hooked, &[]);
+    let market = setup_cp_market_with_mints(
+        &mut env,
+        hooked,
+        TOKEN_2022,
+        plain,
+        TOKEN,
+        RESERVE,
+        RESERVE,
+        POOL_FEE_BPS,
+        refill_accounts(&hooked, &[]),
+    );
+    let vault = create_vault(
+        &mut env,
+        hooked,
+        TOKEN_2022,
+        plain,
+        TOKEN,
+        AMOUNT,
+        1,
+        INTERVAL,
+        10 * AMOUNT,
+    );
+    env.mint_to(&plain, &TOKEN, &vault.output, 5 * AMOUNT);
+    let attacker = env.create_ata(&Pubkey::new_unique(), &plain, &TOKEN);
+    let hostile = [
+        (vault.output, false, true),
+        (vault.address, true, false),
+        (attacker, false, true),
+        (TOKEN, false, false),
+    ];
+    refill_list(&mut env, &hooked, &hostile);
+
+    // A withdrawal of the hooked mint, signed by the vault.
+    let destination = env.create_ata(&vault.owner.pubkey(), &hooked, &TOKEN_2022);
+    let mut data = vec![3u8];
+    data.extend_from_slice(&AMOUNT.to_le_bytes());
+    let mut accounts = vec![
+        AccountMeta::new_readonly(vault.owner.pubkey(), true),
+        AccountMeta::new_readonly(vault.address, false),
+        AccountMeta::new(vault.input, false),
+        AccountMeta::new_readonly(hooked, false),
+        AccountMeta::new(destination, false),
+        AccountMeta::new_readonly(TOKEN_2022, false),
+    ];
+    accounts.extend(refill_accounts(&hooked, &hostile));
+    let withdraw = Instruction::new_with_bytes(VAULT_PROGRAM_ID, &data, accounts);
+    assert_privilege_refused(env.send(&[withdraw], &[&vault.owner]));
+
+    // A purchase: the router signs its input transfer as the vault.
+    let mut swap_accounts = cp_swap_accounts(
+        &market,
+        &vault.address,
+        &hooked,
+        &vault.input,
+        &plain,
+        &vault.output,
+    );
+    swap_accounts.input_hook_accounts = refill_accounts(&hooked, &hostile);
+    let swap = client::swap(&swap_accounts, &exact_in(AMOUNT, 1));
+    assert_privilege_refused(env.send(
+        &[compute(400_000), crank_swap(&vault, &swap)],
+        &[&vault.keeper],
+    ));
+
+    assert_eq!(env.token_balance(&vault.output), 5 * AMOUNT);
+    assert_eq!(env.token_balance(&vault.input), 10 * AMOUNT);
+    assert_eq!(env.token_balance(&attacker), 0);
 }

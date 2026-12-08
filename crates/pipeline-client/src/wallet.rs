@@ -85,18 +85,40 @@ pub fn close_token_account(
     )
 }
 
+/// The most a swap can take from the trader's input account: `amount_in` plus the
+/// integrator's fee on it, plus Pipeline's fee when Pipeline takes it in the input. With
+/// [`FeeSide::Output`] Pipeline's fee comes out of what the trader receives, so the input
+/// pays only the integrator's fee. `None` if the total doesn't fit in a u64.
+pub fn max_input_spend(amount_in: u64, integrator_fee_bps: u16, side: FeeSide) -> Option<u64> {
+    match side {
+        FeeSide::Input => fees::max_total_spend(amount_in, integrator_fee_bps),
+        FeeSide::Output => {
+            let integrator = fees::ceil_bps(amount_in, integrator_fee_bps as u64)?;
+            amount_in.checked_add(integrator)
+        }
+    }
+}
+
 /// Everything a trader's transaction needs for one swap, in order:
 ///
-/// 1. create the trader's output token account if it doesn't exist;
+/// 1. create the trader's output token account if it doesn't exist, when
+///    `accounts.trader_output` is the trader's associated token account;
 /// 2. if `wrap_sol` and the input is wrapped SOL: create the trader's wrapped-SOL account
-///    if needed and wrap enough SOL for the most the swap can spend, including fees;
+///    if needed (again only when `accounts.trader_input` is the associated token
+///    account) and wrap enough SOL for the most the swap can take from it
+///    ([`max_input_spend`]);
 /// 3. create the market's fee account for the mint the fee is taken in, if it doesn't exist;
 /// 4. the swap;
 /// 5. if `wrap_sol`: close the trader's wrapped-SOL input and/or output account, so any
 ///    unspent input and all SOL output arrive as native SOL.
 ///
-/// The trader pays for everything and is the only signer. With `wrap_sol`, any wrapped
-/// SOL the trader already held in that account is unwrapped too.
+/// The trader pays for everything and is the only signer. A token account at any other
+/// address than the associated one needs its own signer to be created, so this never
+/// creates one: a caller that passes another `trader_input` or `trader_output` must create
+/// it beforehand. With `wrap_sol`, a wrapped-SOL input or output account is closed at the
+/// end whatever its address, and any wrapped SOL the trader already held in it is unwrapped
+/// too. The whole amount is wrapped from native SOL even if the account already holds
+/// some; [`swap_with_setup_top_up`] wraps only what is missing.
 ///
 /// The fee goes on the side the router uses for a market that declares no fee mint; use
 /// [`swap_with_setup_fee_side`] for a market that declares one.
@@ -120,28 +142,74 @@ pub fn swap_with_setup_fee_side(
     wrap_sol: bool,
     side: FeeSide,
 ) -> Vec<Instruction> {
+    setup(accounts, args, wrap_sol, side, 0)
+}
+
+/// [`swap_with_setup_fee_side`] with `wrap_sol`, for a caller that knows how much wrapped
+/// SOL the trader's input account already holds (`wrapped_input_balance`, 0 if it doesn't
+/// exist): only the part of [`max_input_spend`] that balance doesn't cover is wrapped from
+/// native SOL, and nothing is wrapped when it covers all of it (the account is synced
+/// either way, so lamports sent to it without a sync count). A balance that is lower
+/// when the transaction runs makes the swap fail, so read it shortly before. The account
+/// is still closed at the end, so its whole balance comes back as native SOL. For an input
+/// other than wrapped SOL the balance is ignored.
+pub fn swap_with_setup_top_up(
+    accounts: &SwapAccounts,
+    args: &SwapArgs,
+    side: FeeSide,
+    wrapped_input_balance: u64,
+) -> Vec<Instruction> {
+    setup(accounts, args, true, side, wrapped_input_balance)
+}
+
+fn setup(
+    accounts: &SwapAccounts,
+    args: &SwapArgs,
+    wrap_sol: bool,
+    side: FeeSide,
+    wrapped_input_balance: u64,
+) -> Vec<Instruction> {
     let trader = accounts.trader;
     let market = pda::market(&accounts.strategy_program, &accounts.market_state);
     let wrap_input = wrap_sol && is_native(&accounts.input_mint, &accounts.input_token_program);
     let unwrap_output =
         wrap_sol && is_native(&accounts.output_mint, &accounts.output_token_program);
 
-    let mut instructions = vec![create_associated_token_idempotent(
-        &trader,
+    let mut instructions = vec![];
+    // Only the associated token account can be created with the trader as the one
+    // signer, and creating it is only useful when it is the account the swap names.
+    let output_ata = pda::associated_token(
         &trader,
         &accounts.output_mint,
         &accounts.output_token_program,
-    )];
-    if wrap_input {
-        let most = fees::max_total_spend(args.amount_in, args.integrator_fee_bps)
-            .expect("fees on a u64 amount fit in a u64");
+    );
+    if accounts.trader_output == output_ata {
         instructions.push(create_associated_token_idempotent(
             &trader,
             &trader,
-            &NATIVE_MINT,
-            &TOKEN_PROGRAM_ID,
+            &accounts.output_mint,
+            &accounts.output_token_program,
         ));
-        instructions.push(system_transfer(&trader, &accounts.trader_input, most));
+    }
+    if wrap_input {
+        let most = max_input_spend(args.amount_in, args.integrator_fee_bps, side)
+            .expect("fees on a u64 amount fit in a u64");
+        let native_ata = pda::associated_token(&trader, &NATIVE_MINT, &TOKEN_PROGRAM_ID);
+        if accounts.trader_input == native_ata {
+            instructions.push(create_associated_token_idempotent(
+                &trader,
+                &trader,
+                &NATIVE_MINT,
+                &TOKEN_PROGRAM_ID,
+            ));
+        }
+        let missing = most.saturating_sub(wrapped_input_balance);
+        if missing > 0 {
+            instructions.push(system_transfer(&trader, &accounts.trader_input, missing));
+        }
+        // Always synced, even with nothing to wrap: it is cheap and idempotent, and it
+        // also counts lamports that reached the account without a sync, which a
+        // caller's balance may include.
         instructions.push(sync_native(&accounts.trader_input));
     }
     let (fee_mint, fee_token_program) = match side {
@@ -172,4 +240,214 @@ pub fn swap_with_setup_fee_side(
         ));
     }
     instructions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TradeMode, PROGRAM_ID};
+
+    const TOKEN: Pubkey = TOKEN_PROGRAM_ID;
+
+    fn key(n: u8) -> Pubkey {
+        Pubkey::new_from_array([n; 32])
+    }
+
+    /// A swap of wrapped SOL (`sol_in`) or token mint `key(9)` into the other, from and to
+    /// the trader's associated token accounts.
+    fn accounts(sol_in: bool) -> SwapAccounts {
+        let trader = key(1);
+        let (input_mint, output_mint) = if sol_in {
+            (NATIVE_MINT, key(9))
+        } else {
+            (key(9), NATIVE_MINT)
+        };
+        SwapAccounts {
+            trader,
+            strategy_program: key(2),
+            market_state: key(3),
+            trader_input: pda::associated_token(&trader, &input_mint, &TOKEN),
+            trader_output: pda::associated_token(&trader, &output_mint, &TOKEN),
+            input_vault: key(4),
+            input_mint,
+            output_mint,
+            input_token_program: TOKEN,
+            output_token_program: TOKEN,
+            integrator_fee_account: Some(key(5)),
+            strategy_accounts: vec![],
+            input_hook_accounts: vec![],
+        }
+    }
+
+    fn args(amount_in: u64, integrator_fee_bps: u16) -> SwapArgs {
+        SwapArgs {
+            mode: TradeMode::ExactIn,
+            amount_in,
+            amount_out: 0,
+            min_amount_out: 1,
+            integrator_fee_bps,
+            input_hook_accounts: 0,
+            extra: vec![],
+        }
+    }
+
+    /// The lamports of every system transfer in `instructions`.
+    fn wrapped(instructions: &[Instruction]) -> Vec<u64> {
+        instructions
+            .iter()
+            .filter(|ix| ix.program_id == SYSTEM_PROGRAM_ID)
+            .map(|ix| u64::from_le_bytes(ix.data[4..12].try_into().unwrap()))
+            .collect()
+    }
+
+    /// The token accounts the instructions create through the associated token program.
+    fn created(instructions: &[Instruction]) -> Vec<Pubkey> {
+        instructions
+            .iter()
+            .filter(|ix| ix.program_id == ASSOCIATED_TOKEN_PROGRAM_ID)
+            .map(|ix| ix.accounts[1].pubkey)
+            .collect()
+    }
+
+    fn programs(instructions: &[Instruction]) -> Vec<Pubkey> {
+        instructions.iter().map(|ix| ix.program_id).collect()
+    }
+
+    #[test]
+    fn associated_accounts_are_set_up_as_before() {
+        let a = accounts(true);
+        let ixs = swap_with_setup_fee_side(&a, &args(1_000_000_000, 0), true, FeeSide::Input);
+        assert_eq!(
+            programs(&ixs),
+            [
+                ASSOCIATED_TOKEN_PROGRAM_ID,
+                ASSOCIATED_TOKEN_PROGRAM_ID,
+                SYSTEM_PROGRAM_ID,
+                TOKEN,
+                PROGRAM_ID,
+                PROGRAM_ID,
+                TOKEN,
+            ]
+        );
+        assert_eq!(created(&ixs), [a.trader_output, a.trader_input]);
+        assert_eq!(wrapped(&ixs), [1_002_500_000]);
+        assert_eq!(ixs[2].accounts[1].pubkey, a.trader_input);
+        assert_eq!(ixs[3].accounts[0].pubkey, a.trader_input);
+        assert_eq!(ixs[6].accounts[0].pubkey, a.trader_input);
+
+        // Selling for SOL: the output account is created and closed, nothing is wrapped.
+        let a = accounts(false);
+        let ixs = swap_with_setup_fee_side(&a, &args(5, 0), true, FeeSide::Output);
+        assert_eq!(
+            programs(&ixs),
+            [ASSOCIATED_TOKEN_PROGRAM_ID, PROGRAM_ID, PROGRAM_ID, TOKEN]
+        );
+        assert_eq!(created(&ixs), [a.trader_output]);
+        assert_eq!(ixs[3].accounts[0].pubkey, a.trader_output);
+    }
+
+    #[test]
+    fn another_output_account_is_not_replaced_by_the_associated_one() {
+        let mut a = accounts(true);
+        a.trader_output = key(7);
+        let ixs = swap_with_setup_fee_side(&a, &args(1_000, 0), true, FeeSide::Input);
+        // Only the wrapped-SOL input is created; the swap names the caller's account.
+        assert_eq!(created(&ixs), [a.trader_input]);
+        // The router's `swap` names the trader's output account sixth.
+        let swap = ixs.iter().rfind(|ix| ix.program_id == PROGRAM_ID).unwrap();
+        assert_eq!(swap.accounts[5].pubkey, key(7));
+
+        // A wrapped-SOL output at another address is not created, but still closed.
+        let mut a = accounts(false);
+        a.trader_output = key(7);
+        let ixs = swap_with_setup_fee_side(&a, &args(1_000, 0), true, FeeSide::Output);
+        assert!(created(&ixs).is_empty());
+        let close = ixs.last().unwrap();
+        assert_eq!(close.program_id, TOKEN);
+        assert_eq!(close.accounts[0].pubkey, key(7));
+    }
+
+    #[test]
+    fn another_wrapped_sol_input_is_funded_but_not_created() {
+        let mut a = accounts(true);
+        a.trader_input = key(8);
+        let ixs = swap_with_setup_fee_side(&a, &args(1_000, 0), true, FeeSide::Input);
+        assert_eq!(created(&ixs), [a.trader_output]);
+        let transfer = ixs.iter().find(|ix| ix.program_id == SYSTEM_PROGRAM_ID);
+        assert_eq!(transfer.unwrap().accounts[1].pubkey, key(8));
+        assert_eq!(ixs.last().unwrap().accounts[0].pubkey, key(8));
+    }
+
+    #[test]
+    fn output_fee_swaps_wrap_only_the_input_they_spend() {
+        let a = accounts(true);
+        let wrap = |amount, bps, side| {
+            wrapped(&swap_with_setup_fee_side(
+                &a,
+                &args(amount, bps),
+                true,
+                side,
+            ))
+        };
+        let sol = 1_000_000_000;
+        assert_eq!(
+            wrap(sol, 0, FeeSide::Input),
+            [sol + fees::pipeline_fee(sol)]
+        );
+        assert_eq!(wrap(sol, 0, FeeSide::Output), [sol]);
+        assert_eq!(wrap(sol, 50, FeeSide::Output), [sol + 5_000_000]);
+        assert_eq!(wrap(sol, 50, FeeSide::Input), [sol + 2_500_000 + 5_000_000]);
+        // Rounding up, as the router does.
+        assert_eq!(wrap(1, 1, FeeSide::Output), [2]);
+        assert_eq!(
+            max_input_spend(u64::MAX, 0, FeeSide::Output),
+            Some(u64::MAX)
+        );
+        assert_eq!(max_input_spend(u64::MAX, 1, FeeSide::Output), None);
+        assert_eq!(max_input_spend(u64::MAX, 0, FeeSide::Input), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "fees on a u64 amount fit in a u64")]
+    fn an_unpayable_amount_still_panics() {
+        swap_with_setup_fee_side(&accounts(true), &args(u64::MAX, 1), true, FeeSide::Output);
+    }
+
+    #[test]
+    fn top_up_wraps_only_what_the_account_lacks() {
+        let a = accounts(true);
+        let sol = 1_000_000_000;
+        let most = sol + fees::pipeline_fee(sol);
+        let top_up = |held| swap_with_setup_top_up(&a, &args(sol, 0), FeeSide::Input, held);
+        assert_eq!(
+            top_up(0),
+            swap_with_setup_fee_side(&a, &args(sol, 0), true, FeeSide::Input)
+        );
+        assert_eq!(wrapped(&top_up(400)), [most - 400]);
+        // Covered already: no transfer, but the account is still synced, and closed after.
+        let covered = top_up(most);
+        assert!(wrapped(&covered).is_empty());
+        assert_eq!(
+            programs(&covered),
+            [
+                ASSOCIATED_TOKEN_PROGRAM_ID,
+                ASSOCIATED_TOKEN_PROGRAM_ID,
+                TOKEN,
+                PROGRAM_ID,
+                PROGRAM_ID,
+                TOKEN,
+            ]
+        );
+        assert_eq!(covered[2], sync_native(&a.trader_input));
+        assert_eq!(programs(&top_up(most + 1)), programs(&covered));
+        // With the fee on the output, the input needs only `amount_in`.
+        let output_fee = swap_with_setup_top_up(&a, &args(sol, 0), FeeSide::Output, sol);
+        assert!(wrapped(&output_fee).is_empty());
+        // A token input has nothing to wrap, whatever the balance.
+        let b = accounts(false);
+        assert_eq!(
+            swap_with_setup_top_up(&b, &args(5, 0), FeeSide::Output, 3),
+            swap_with_setup_fee_side(&b, &args(5, 0), true, FeeSide::Output)
+        );
+    }
 }

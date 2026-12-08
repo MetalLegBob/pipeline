@@ -25,7 +25,8 @@
 //! with bad parameters can never occupy the address of a good one. Its vaults are the
 //! pool's associated token accounts. The pool records its reserves itself rather than
 //! reading vault balances, so tokens sent straight to a vault are a donation that never
-//! moves the price.
+//! moves the price; after each swap it checks the vaults still hold at least those
+//! reserves.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
@@ -235,6 +236,19 @@ pub mod my_strategy {
         let new_reserve_out = reserve_out
             .checked_sub(quote.amount_out)
             .ok_or(StrategyError::InsufficientLiquidity)?;
+
+        // The pool must still hold what it records. Token-2022 never gives a transfer
+        // hook the pool's signature, but a mint with a permanent delegate can move tokens
+        // out of a vault at any time: between swaps, or during this transaction (the
+        // router's fee transfers, and their hooks, run after this instruction returns,
+        // so this check can't see them). Trading on reserves the pool no longer holds
+        // would misprice every later trade, so refuse instead. The pool trades again
+        // once someone sends the missing tokens to the vault.
+        require!(
+            token_balance(&ctx.accounts.input_vault.to_account_info())? >= new_reserve_in
+                && token_balance(output_vault_info)? >= new_reserve_out,
+            StrategyError::ReservesNotHeld
+        );
         ctx.accounts
             .pool
             .set_reserves(trade, new_reserve_in, new_reserve_out);
@@ -260,6 +274,14 @@ pub mod my_strategy {
         if pool.reserve_a == 0 || pool.reserve_b == 0 {
             require!(amount_a > 0 && amount_b > 0, StrategyError::OneSidedDeposit);
         }
+        // A deposit adds what arrived to both a vault and its reserve, so it can't make
+        // up a vault that holds less than its reserve; it would only put more liquidity
+        // into a pool that refuses to trade. Refuse it until the vault is made whole.
+        require!(
+            token_balance(&accounts.vault_a.to_account_info())? >= pool.reserve_a
+                && token_balance(&accounts.vault_b.to_account_info())? >= pool.reserve_b,
+            StrategyError::ReservesNotHeld
+        );
         // Credit what arrived (less than `amount` for transfer-fee tokens), so earlier
         // donations to the vaults stay out of the reserves.
         let mut arrived = [0u64; 2];
@@ -580,4 +602,6 @@ pub enum StrategyError {
     OneSidedDeposit,
     #[msg("Arithmetic overflow")]
     Overflow,
+    #[msg("A vault holds less than the pool's recorded reserve")]
+    ReservesNotHeld,
 }

@@ -12,13 +12,15 @@ invoking the router's `swap` or `route` with its own PDA as the trader.
   or `RouteResult`, read from return data that must come from the router.
 - `read_market` reads the router's `Market` record on-chain; `MarketView::fee_side` says
   which fee account a swap needs.
-- `check_token_account` checks a token account's owner and mint. A program that lets
-  someone else build its transactions must check its output account this way: the router
-  measures whatever output account it is given.
+- `check_token_account` checks a token account's owner and mint, refusing mints and
+  multisigs shaped like token accounts. A program that lets someone else build its
+  transactions must check its output account this way (on a route, every hop's input and
+  output accounts): the router measures whatever accounts it is given.
 - `depth`: the call-depth budget. `stack_height` and `log_stack_height` report where your
-  program runs; `swap_fits` says whether a swap fits below it. A swap whose output mint has
-  a transfer hook needs four levels below the caller, so under Solana's current limit of
-  five only a top-level instruction can make one.
+  program runs; `swap_fits(input_hook, output_hook)` says whether a swap fits below it. A
+  swap where either mint has a transfer hook needs four levels below the caller (a
+  strategy's refund of a hooked input runs the hook as deep as an output transfer's), so
+  under Solana's current limit of five only a top-level instruction can make one.
 - With the `anchor` feature, `anchor::swap` and `anchor::route` take a `CpiContext`.
 
 ```rust

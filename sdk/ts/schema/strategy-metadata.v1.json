@@ -127,8 +127,8 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 512,
-            "description": "wallet | market_state | market | strategy_program | system_program | associated_token_program | seeder | lp_recipient | mint:i | vault:i | token_program:i | wallet_token_account:i | escrow:i | fixed:<address> | input:<name> | pda:<address|strategy>:<seed>,... (seeds str:<text>, hex:<bytes>, key:<source>, arg:<name>) | ata:<owner>,<mint> | token_program_of:<mint>",
-            "pattern": "^(wallet|market_state|market|strategy_program|system_program|associated_token_program|seeder|lp_recipient|(mint|vault|token_program|wallet_token_account|escrow):[0-3]|fixed:.+|input:.+|pda:.+|ata:.+,.+|token_program_of:.+)$"
+            "description": "wallet | market_state | market | strategy_program | system_program | associated_token_program | seeder | lp_recipient | mint:i | vault:i | token_program:i | wallet_token_account:i | escrow:i | fixed:<address> | input:<name> | pda:<address|strategy>:<seed>,... (seeds str:<text>, hex:<bytes>, key:<source>, arg:<name>) | ata:<owner>,<mint>[,<token_program>] | token_program_of:<mint> | account:<name> (an earlier account of the same section's accounts, by name; nested sources may be account: but not pda: or ata:)",
+            "pattern": "^(wallet|market_state|market|strategy_program|system_program|associated_token_program|seeder|lp_recipient|(mint|vault|token_program|wallet_token_account|escrow):[0-3]|fixed:.+|input:.+|pda:.+|ata:.+,.+|token_program_of:.+|account:[A-Za-z_][A-Za-z0-9_]{0,63})$"
         },
         "arg": {
             "type": "object",

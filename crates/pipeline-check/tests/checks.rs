@@ -77,6 +77,32 @@ fn token_2022_transfer_fee_and_hook_market_passes_every_check() {
     assert!(mint.extensions.iter().any(|e| e == "TransferHook"));
 }
 
+/// Both mints use the test hook's seeded list, which Token-2022 checks entry by entry,
+/// so every swap the checks make (exact-in and exact-out, whose refund is another hooked
+/// transfer) runs only with the accounts the client's resolver lists for it.
+#[test]
+fn seeded_hook_market_passes_every_check() {
+    let mut env = Env::new();
+    let mint_a = env.seeded_hooked_mint();
+    let mint_b = env.seeded_hooked_mint();
+    let market = cp_market(
+        &mut env,
+        (mint_a, TOKEN_2022),
+        (mint_b, TOKEN_2022),
+        1_000_000_000_000,
+        true,
+    );
+    // Two hooked transfers on each side cost about 200,000 units, around the default
+    // warning line (trader addresses change the hook's PDA searches), so warn higher.
+    let options = CheckOptions {
+        compute_warn_units: 400_000,
+        ..CheckOptions::default()
+    };
+    let report = check_market(&env.svm, market.market, &options);
+    println!("{}", report.to_text());
+    assert_all_pass(&report, &[]);
+}
+
 #[test]
 fn report_identifies_programs_and_is_valid_json() {
     let mut env = Env::new();

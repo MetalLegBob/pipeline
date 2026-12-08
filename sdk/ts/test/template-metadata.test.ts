@@ -87,6 +87,18 @@ describe('strategy template metadata.json', () => {
             // InitParams { fee_bps: 30 }, Borsh-encoded.
             initData: new Uint8Array([30, 0]),
             strategyAccounts,
+            // The same addresses by account name, in the template's order.
+            accountAddresses: Object.fromEntries(
+                [
+                    'mint_a',
+                    'mint_b',
+                    'vault_a',
+                    'vault_b',
+                    'token_program_a',
+                    'token_program_b',
+                    'associated_token_program',
+                ].map((name, i) => [name, strategyAccounts[i]!.address]),
+            ),
         });
         expect(instruction).toEqual(
             await createMarket({

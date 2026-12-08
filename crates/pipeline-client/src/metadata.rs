@@ -340,6 +340,7 @@ fn check_args(
     value: Option<&Value>,
     path: &str,
     section: Section,
+    accounts: &[Option<String>],
 ) -> HashSet<String> {
     let mut names = HashSet::new();
     for (i, arg) in c.array(value, path, 32).iter().enumerate() {
@@ -381,19 +382,80 @@ fn check_args(
         let decimals_path = format!("{p}.decimals_of");
         if c.string(arg.get("decimals_of"), &decimals_path, 256, false) {
             let text = arg["decimals_of"].as_str().unwrap_or("");
-            check_source(c, text, &decimals_path, section, &names);
+            let scope = Scope {
+                section,
+                arg_names: &names,
+                accounts,
+                refs: AccountRefs::Any,
+            };
+            check_source(c, text, &decimals_path, &scope);
         }
     }
     names
 }
 
-fn check_source(
-    c: &mut Checker,
-    text: &str,
-    path: &str,
+/// Which of the section's accounts an `account:<name>` source may refer to.
+#[derive(Clone, Copy)]
+enum AccountRefs {
+    /// None: the market state is resolved before any account.
+    None,
+    /// Those before account `i`, which resolve first.
+    Before(usize),
+    /// Any (a `decimals_of` hint, which nothing else depends on).
+    Any,
+}
+
+/// What a source in one place of a section may refer to.
+struct Scope<'a> {
     section: Section,
-    arg_names: &HashSet<String>,
-) {
+    arg_names: &'a HashSet<String>,
+    /// The section's account names, in order (`None` where an account has no string name).
+    accounts: &'a [Option<String>],
+    refs: AccountRefs,
+}
+
+/// The `name` of each item of a section's `accounts`, in order.
+fn account_names(value: Option<&Value>) -> Vec<Option<String>> {
+    let Some(Value::Array(accounts)) = value else {
+        return vec![];
+    };
+    accounts
+        .iter()
+        .map(|account| {
+            account
+                .get("name")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .collect()
+}
+
+fn check_account_ref(c: &mut Checker, path: &str, name: &str, scope: &Scope) {
+    let positions: Vec<usize> = scope
+        .accounts
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.as_deref() == Some(name))
+        .map(|(i, _)| i)
+        .collect();
+    let refers = format!("\"account:{name}\"");
+    match (scope.refs, positions.as_slice()) {
+        (AccountRefs::None, _) => c.error(path, format!("{refers}: account sources can only be used in accounts and decimals_of")),
+        (_, []) => c.error(path, format!("{refers} refers to unknown account \"{name}\"")),
+        (_, [_, _, ..]) => c.error(path, format!("{refers} is ambiguous: more than one account is named \"{name}\"")),
+        (AccountRefs::Before(i), [at]) if *at == i => {
+            c.error(path, format!("{refers}: an account cannot refer to itself"))
+        }
+        (AccountRefs::Before(i), [at]) if *at > i => c.error(
+            path,
+            format!("{refers} refers to a later account: an account can only refer to accounts before it"),
+        ),
+        _ => {}
+    }
+}
+
+fn check_source(c: &mut Checker, text: &str, path: &str, scope: &Scope) {
+    let section = scope.section;
     let source = match parse_account_source(text) {
         Ok(source) => source,
         Err(error) => {
@@ -416,11 +478,14 @@ fn check_source(
     if let AccountSource::Pda { seeds, .. } = &source {
         for seed in seeds {
             if let PdaSeed::Arg(name) = seed {
-                if !arg_names.contains(name) {
+                if !scope.arg_names.contains(name) {
                     c.error(path, format!("seed refers to unknown argument \"{name}\""));
                 }
             }
         }
+    }
+    for name in source.account_refs() {
+        check_account_ref(c, path, name, scope);
     }
 }
 
@@ -430,6 +495,7 @@ fn check_accounts(
     path: &str,
     section: Section,
     arg_names: &HashSet<String>,
+    names: &[Option<String>],
 ) {
     for (i, account) in c.array(value, path, 64).iter().enumerate() {
         let p = format!("{path}[{i}]");
@@ -440,7 +506,13 @@ fn check_accounts(
         let source_path = format!("{p}.source");
         if c.string(account.get("source"), &source_path, 512, true) {
             let text = account["source"].as_str().unwrap_or("");
-            check_source(c, text, &source_path, section, arg_names);
+            let scope = Scope {
+                section,
+                arg_names,
+                accounts: names,
+                refs: AccountRefs::Before(i),
+            };
+            check_source(c, text, &source_path, &scope);
         }
         c.boolean(account.get("signer"), &format!("{p}.signer"));
         c.boolean(account.get("writable"), &format!("{p}.writable"));
@@ -453,17 +525,18 @@ fn check_init(c: &mut Checker, init: &Value) {
     };
     c.string(init.get("description"), "init.description", 2000, false);
     c.string(init.get("idl_type"), "init.idl_type", 128, false);
-    let arg_names = check_args(c, init.get("args"), "init.args", Section::Init);
+    let names = account_names(init.get("accounts"));
+    let arg_names = check_args(c, init.get("args"), "init.args", Section::Init, &names);
     if c.string(init.get("market_state"), "init.market_state", 512, false) {
         let market_state = init["market_state"].as_str().unwrap_or("");
         if market_state != "new_keypair" {
-            check_source(
-                c,
-                market_state,
-                "init.market_state",
-                Section::Init,
-                &arg_names,
-            );
+            let scope = Scope {
+                section: Section::Init,
+                arg_names: &arg_names,
+                accounts: &names,
+                refs: AccountRefs::None,
+            };
+            check_source(c, market_state, "init.market_state", &scope);
             if market_state == "market_state" || market_state == "market" {
                 c.error("init.market_state", "cannot refer to the market itself");
             }
@@ -475,6 +548,7 @@ fn check_init(c: &mut Checker, init: &Value) {
         "init.accounts",
         Section::Init,
         &arg_names,
+        &names,
     );
 }
 
@@ -484,7 +558,8 @@ fn check_seed(c: &mut Checker, seed: &Value) {
     };
     c.string(seed.get("description"), "seed.description", 2000, false);
     c.string(seed.get("idl_type"), "seed.idl_type", 128, false);
-    let arg_names = check_args(c, seed.get("args"), "seed.args", Section::Seed);
+    let names = account_names(seed.get("accounts"));
+    let arg_names = check_args(c, seed.get("args"), "seed.args", Section::Seed, &names);
     if c.string(seed.get("market_state"), "seed.market_state", 512, false) {
         let market_state = seed["market_state"].as_str().unwrap_or("");
         // The seeder can't sign for a fresh keypair: the address must be derivable.
@@ -494,13 +569,13 @@ fn check_seed(c: &mut Checker, seed: &Value) {
                 "\"new_keypair\" isn't available in seed",
             );
         } else {
-            check_source(
-                c,
-                market_state,
-                "seed.market_state",
-                Section::Seed,
-                &arg_names,
-            );
+            let scope = Scope {
+                section: Section::Seed,
+                arg_names: &arg_names,
+                accounts: &names,
+                refs: AccountRefs::None,
+            };
+            check_source(c, market_state, "seed.market_state", &scope);
             if market_state == "market_state" || market_state == "market" {
                 c.error("seed.market_state", "cannot refer to the market itself");
             }
@@ -512,6 +587,7 @@ fn check_seed(c: &mut Checker, seed: &Value) {
         "seed.accounts",
         Section::Seed,
         &arg_names,
+        &names,
     );
 }
 
@@ -519,8 +595,10 @@ fn check_seed(c: &mut Checker, seed: &Value) {
 // Account sources
 // ---------------------------------------------------------------------------------------
 
-/// One seed of a `pda:` source.
+/// One seed of a `pda:` source. More kinds may be added, so matches outside this crate
+/// need a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PdaSeed {
     Str(String),
     Hex(Vec<u8>),
@@ -530,7 +608,10 @@ pub enum PdaSeed {
 }
 
 /// A parsed account source string; see `parseAccountSource` in the SDK for the table.
+/// New kinds of source may be added in minor releases, so matches outside this crate need
+/// a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AccountSource {
     Wallet,
     MarketState,
@@ -555,11 +636,22 @@ pub enum AccountSource {
         program: Option<Pubkey>,
         seeds: Vec<PdaSeed>,
     },
+    /// `ata:<owner>,<mint>`: the token program is the mint's, looked up when resolving.
     Ata {
         owner: Box<AccountSource>,
         mint: Box<AccountSource>,
     },
+    /// `ata:<owner>,<mint>,<token_program>`: the token program is given, so the mint need
+    /// not exist yet (one the strategy creates in the same call).
+    AtaWithProgram {
+        owner: Box<AccountSource>,
+        mint: Box<AccountSource>,
+        token_program: Box<AccountSource>,
+    },
     TokenProgramOf(Box<AccountSource>),
+    /// The address an earlier account of the same section's `accounts` resolved to, by its
+    /// `name`.
+    Account(String),
 }
 
 impl AccountSource {
@@ -570,11 +662,52 @@ impl AccountSource {
         }
         match self {
             AccountSource::Ata { owner, mint } => owner.any(test) || mint.any(test),
+            AccountSource::AtaWithProgram {
+                owner,
+                mint,
+                token_program,
+            } => owner.any(test) || mint.any(test) || token_program.any(test),
             AccountSource::TokenProgramOf(mint) => mint.any(test),
             AccountSource::Pda { seeds, .. } => seeds
                 .iter()
                 .any(|seed| matches!(seed, PdaSeed::Key(source) if source.any(test))),
             _ => false,
+        }
+    }
+
+    /// The names of the accounts the source refers to with `account:<name>`, nested ones
+    /// included.
+    pub fn account_refs(&self) -> Vec<&str> {
+        let mut names = vec![];
+        self.collect_account_refs(&mut names);
+        names
+    }
+
+    fn collect_account_refs<'a>(&'a self, names: &mut Vec<&'a str>) {
+        match self {
+            AccountSource::Account(name) => names.push(name),
+            AccountSource::Ata { owner, mint } => {
+                owner.collect_account_refs(names);
+                mint.collect_account_refs(names);
+            }
+            AccountSource::AtaWithProgram {
+                owner,
+                mint,
+                token_program,
+            } => {
+                owner.collect_account_refs(names);
+                mint.collect_account_refs(names);
+                token_program.collect_account_refs(names);
+            }
+            AccountSource::TokenProgramOf(mint) => mint.collect_account_refs(names),
+            AccountSource::Pda { seeds, .. } => {
+                for seed in seeds {
+                    if let PdaSeed::Key(source) = seed {
+                        source.collect_account_refs(names);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -662,20 +795,33 @@ pub fn parse_account_source(text: &str) -> Result<AccountSource, String> {
                 Err(format!("\"{text}\": invalid input name"))
             }
         }
+        "account" => {
+            if is_name(rest) {
+                Ok(AccountSource::Account(rest.to_string()))
+            } else {
+                Err(format!("\"{text}\": invalid account name"))
+            }
+        }
         "token_program_of" => Ok(AccountSource::TokenProgramOf(Box::new(parse_nested(
             rest, text,
         )?))),
         "ata" => {
             let parts: Vec<&str> = rest.split(',').collect();
-            if parts.len() != 2 {
-                return Err(format!("\"{text}\": expected ata:<owner>,<mint>"));
+            if parts.len() != 2 && parts.len() != 3 {
+                return Err(format!(
+                    "\"{text}\": expected ata:<owner>,<mint> or ata:<owner>,<mint>,<token_program>"
+                ));
             }
-            let owner = parse_nested(parts[0], text)?;
-            let mint = parse_nested(parts[1], text)?;
-            Ok(AccountSource::Ata {
-                owner: Box::new(owner),
-                mint: Box::new(mint),
-            })
+            let owner = Box::new(parse_nested(parts[0], text)?);
+            let mint = Box::new(parse_nested(parts[1], text)?);
+            match parts.get(2) {
+                None => Ok(AccountSource::Ata { owner, mint }),
+                Some(token_program) => Ok(AccountSource::AtaWithProgram {
+                    owner,
+                    mint,
+                    token_program: Box::new(parse_nested(token_program, text)?),
+                }),
+            }
         }
         "pda" => parse_pda(rest, text),
         _ => Err(format!("unknown account source \"{text}\"")),
@@ -849,6 +995,110 @@ mod tests {
                 "seed.market_state: \"new_keypair\" isn't available in seed",
                 "seed.accounts[2].source: \"ata:wallet,mint:0\" isn't available in seed",
                 "seed.accounts[3].source: \"vault:0\" isn't available in seed",
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_account_references() {
+        assert_eq!(
+            parse_account_source("ata:market_state,account:bear_mint"),
+            Ok(AccountSource::Ata {
+                owner: Box::new(AccountSource::MarketState),
+                mint: Box::new(AccountSource::Account("bear_mint".into())),
+            })
+        );
+        assert_eq!(
+            parse_account_source("account:x").unwrap().account_refs(),
+            ["x"]
+        );
+        let nested =
+            parse_account_source("pda:strategy:key:account:a,str:s,key:account:b").unwrap();
+        assert_eq!(nested.account_refs(), ["a", "b"]);
+        assert_eq!(
+            parse_account_source("token_program_of:account:m")
+                .unwrap()
+                .account_refs(),
+            ["m"]
+        );
+        let token_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+        assert_eq!(
+            parse_account_source(&format!("ata:market_state,account:m,fixed:{token_2022}")),
+            Ok(AccountSource::AtaWithProgram {
+                owner: Box::new(AccountSource::MarketState),
+                mint: Box::new(AccountSource::Account("m".into())),
+                token_program: Box::new(AccountSource::Fixed(token_2022.parse().unwrap())),
+            })
+        );
+        assert_eq!(
+            parse_account_source("ata:wallet,input:m,account:p")
+                .unwrap()
+                .account_refs(),
+            ["p"]
+        );
+        assert_eq!(
+            parse_account_source("ata:wallet,input:m,pda:strategy"),
+            Err("\"ata:wallet,input:m,pda:strategy\": pda and ata sources cannot be nested".into())
+        );
+        assert_eq!(
+            parse_account_source("ata:a,b,c,d").unwrap_err(),
+            "\"ata:a,b,c,d\": expected ata:<owner>,<mint> or ata:<owner>,<mint>,<token_program>"
+        );
+        assert_eq!(
+            parse_account_source("account:bear-mint"),
+            Err("\"account:bear-mint\": invalid account name".into())
+        );
+        assert_eq!(
+            parse_account_source("account:"),
+            Err("\"account:\": invalid account name".into())
+        );
+    }
+
+    #[test]
+    fn account_sources_refer_to_earlier_accounts() {
+        // An associated token account whose mint is a PDA, in seed and in init.
+        let accounts = json!([
+            { "name": "bear_mint", "source": "pda:strategy:str:bear,key:market_state", "writable": true },
+            { "name": "bear_vault", "source": "ata:market_state,account:bear_mint", "writable": true },
+            { "name": "bear_program", "source": "token_program_of:account:bear_mint" },
+            { "name": "receipt", "source": "pda:strategy:key:account:bear_vault" },
+        ]);
+        let doc = json!({
+            "schema": STRATEGY_METADATA_SCHEMA,
+            "name": "Pool",
+            "init": {
+                "args": [{ "name": "amount", "type": "u64", "decimals_of": "account:bear_mint" }],
+                "accounts": accounts,
+            },
+            "seed": { "market_state": "pda:strategy:key:seeder", "accounts": accounts },
+        });
+        assert_eq!(parse_strategy_metadata(&doc), Ok(vec![]));
+
+        let doc = json!({
+            "schema": STRATEGY_METADATA_SCHEMA,
+            "name": "Pool",
+            "init": {
+                "market_state": "pda:strategy:key:account:a",
+                "args": [{ "name": "n", "type": "u64", "decimals_of": "account:nope" }],
+                "accounts": [
+                    { "name": "a", "source": "account:b" },
+                    { "name": "b", "source": "account:b" },
+                    { "name": "c", "source": "ata:wallet,account:missing" },
+                    { "name": "d", "source": "fixed:11111111111111111111111111111111" },
+                    { "name": "d", "source": "wallet" },
+                    { "name": "e", "source": "token_program_of:account:d" },
+                ],
+            },
+        });
+        assert_eq!(
+            parse_strategy_metadata(&doc).unwrap_err(),
+            [
+                "init.args[0].decimals_of: \"account:nope\" refers to unknown account \"nope\"",
+                "init.market_state: \"account:a\": account sources can only be used in accounts and decimals_of",
+                "init.accounts[0].source: \"account:b\" refers to a later account: an account can only refer to accounts before it",
+                "init.accounts[1].source: \"account:b\": an account cannot refer to itself",
+                "init.accounts[2].source: \"account:missing\" refers to unknown account \"missing\"",
+                "init.accounts[5].source: \"account:d\" is ambiguous: more than one account is named \"d\"",
             ]
         );
     }

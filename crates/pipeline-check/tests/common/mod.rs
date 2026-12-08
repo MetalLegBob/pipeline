@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use litesvm::LiteSVM;
 use pipeline_check::write_token_account;
+use pipeline_client::hooks::{self, AccountCache, HookError, HookTransfer};
 use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -215,6 +216,30 @@ impl Env {
         mint
     }
 
+    /// A Token-2022 mint whose test hook lists one extra account of every kind a hook can
+    /// ask for (fixed, PDAs seeded by the transfer's accounts, their data and the amount,
+    /// an external PDA and an address read from data), all checked by Token-2022.
+    pub fn seeded_hooked_mint(&mut self) -> Pubkey {
+        if self.svm.get_account(&HOOK_ID).is_none() {
+            self.svm
+                .add_program(HOOK_ID, &program("test_hook"))
+                .unwrap();
+        }
+        let mint = self.create_mint(&TOKEN_2022, 6, None, Some(HOOK_ID));
+        let ix = Instruction::new_with_bytes(
+            HOOK_ID,
+            b"tsthkin2",
+            vec![
+                AccountMeta::new(self.admin.pubkey(), true),
+                AccountMeta::new(hook_validation(&mint), false),
+                AccountMeta::new_readonly(mint, false),
+                AccountMeta::new_readonly(client::SYSTEM_PROGRAM_ID, false),
+            ],
+        );
+        self.send(&[ix], &[]);
+        mint
+    }
+
     /// Gives `owner` `amount` of `mint` by writing their token account directly.
     pub fn give(
         &mut self,
@@ -231,7 +256,22 @@ pub fn hook_validation(mint: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[b"extra-account-metas", mint.as_ref()], &HOOK_ID).0
 }
 
-/// The accounts Token-2022 needs to run the test hook for `mint`.
+/// The hook accounts of `transfers` of a mint using the test hook, from the client's
+/// resolver, reading accounts from `svm`.
+pub fn resolve_hook_accounts(svm: &LiteSVM, transfers: &[HookTransfer]) -> Vec<AccountMeta> {
+    let mut cache = AccountCache::new();
+    loop {
+        match hooks::resolve_all(&HOOK_ID, transfers, &cache) {
+            Ok(metas) => return metas,
+            Err(HookError::NeedAccount(key)) => {
+                cache.insert(key, svm.get_account(&key).map(|a| a.data));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+/// The accounts Token-2022 needs to run the test hook for `mint`, when its list is empty.
 pub fn hook_accounts(mint: &Pubkey) -> Vec<AccountMeta> {
     vec![
         AccountMeta::new_readonly(HOOK_ID, false),
@@ -354,11 +394,26 @@ pub fn cp_market(
         AccountMeta::new_readonly(tp_a, false),
         AccountMeta::new_readonly(tp_b, false),
     ];
-    for (mint, tp) in [(mint_a, tp_a), (mint_b, tp_b)] {
+    // The CP strategy passes every account after its own to the token program, so the
+    // hook accounts follow as their own list.
+    let mut deposit_hooks = vec![];
+    for (mint, tp, source, vault) in [(mint_a, tp_a, lp_a, vault_a), (mint_b, tp_b, lp_b, vault_b)]
+    {
         if tp == TOKEN_2022 && env.svm.get_account(&hook_validation(&mint)).is_some() {
-            accounts.extend(hook_accounts(&mint));
+            let transfer = HookTransfer {
+                source,
+                mint,
+                destination: vault,
+                authority: lp.pubkey(),
+                amount: reserve,
+            };
+            hooks::merge(
+                &mut deposit_hooks,
+                resolve_hook_accounts(&env.svm, &[transfer]),
+            );
         }
     }
+    accounts.extend(deposit_hooks);
     env.send(
         &[Instruction::new_with_bytes(CP_ID, &data, accounts)],
         &[&lp],

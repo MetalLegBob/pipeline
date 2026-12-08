@@ -107,8 +107,8 @@ pub const TOKEN_PROGRAM_ID: Pubkey =
 pub const TOKEN_2022_PROGRAM_ID: Pubkey =
     solana_program::pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 
-/// Checks that `account` is an initialised SPL Token or Token-2022 account in `mint`
-/// whose owner is `owner`.
+/// Checks that `account` is an initialised SPL Token or Token-2022 account (not a mint
+/// or a multisig) in `mint` whose owner is `owner`.
 ///
 /// A program that swaps as the trader must check its output account this way: the router
 /// measures what arrives in whatever output account it is given, so without the check
@@ -121,15 +121,22 @@ pub fn check_token_account(
     // Base layout shared by both token programs: mint, owner, amount, delegate, state.
     // A Token-2022 account with extensions follows it with an account-type byte (2 for
     // a token account), which tells it apart from a mint padded to the same length.
+    // Both programs also own multisig accounts, whose creator chooses every byte, so an
+    // account of exactly `MULTISIG_LEN` bytes is refused outright. That never refuses a
+    // real token account: Token-2022 won't unpack any account of that length as a token
+    // account (`check_min_len_and_not_multisig`), and sizes an extended account that
+    // would have it two bytes longer (`size_of::<ExtensionType>()`).
     const OWNER: usize = 32;
     const STATE: usize = 108;
     const BASE_LEN: usize = 165;
+    const MULTISIG_LEN: usize = 355;
     const ACCOUNT_TYPE_ACCOUNT: u8 = 2;
     if *account.owner != TOKEN_PROGRAM_ID && *account.owner != TOKEN_2022_PROGRAM_ID {
         return Err(CpiError::WrongTokenAccount.into());
     }
     let data = account.try_borrow_data()?;
     let matches = data.len() >= BASE_LEN
+        && data.len() != MULTISIG_LEN
         && data
             .get(BASE_LEN)
             .is_none_or(|&kind| kind == ACCOUNT_TYPE_ACCOUNT)

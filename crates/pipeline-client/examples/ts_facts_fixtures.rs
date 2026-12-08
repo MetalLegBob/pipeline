@@ -899,6 +899,49 @@ fn minimal() -> Value {
     json!({ "schema": STRATEGY_METADATA_SCHEMA, "name": "Pool" })
 }
 
+/// A seed section whose vaults are the associated token accounts of mints the strategy
+/// derives as PDAs of the market state, referred to with `account:<name>`.
+fn pda_mint_seed() -> Value {
+    json!({
+        "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0",
+        "args": [{ "name": "amount", "type": "u64", "decimals_of": "account:bear_mint" }],
+        "accounts": [
+            { "name": "bear_mint", "source": "pda:strategy:str:bear,key:market_state", "writable": true },
+            { "name": "bull_mint", "source": "pda:strategy:str:bull,key:market_state", "writable": true },
+            { "name": "bear_vault", "source": "ata:market_state,account:bear_mint", "writable": true },
+            { "name": "bull_vault", "source": "ata:market_state,account:bull_mint", "writable": true },
+            { "name": "bear_token_program", "source": "token_program_of:account:bear_mint" },
+            { "name": "receipt", "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint" },
+            { "name": "quote_vault", "source": "ata:market_state,mint:0", "writable": true }
+        ]
+    })
+}
+
+/// `pda_mint_seed` with each vault's token program in its `ata:` source, so a seeder
+/// resolves every account without knowing any mint's token program beforehand.
+fn explicit_program_seed() -> Value {
+    json!({
+        "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0",
+        "args": [{ "name": "amount", "type": "u64", "decimals_of": "account:bear_mint" }],
+        "accounts": [
+            { "name": "bear_token_program", "source": format!("fixed:{TOKEN_2022_PROGRAM_ID}") },
+            { "name": "bear_mint", "source": "pda:strategy:str:bear,key:market_state", "writable": true },
+            { "name": "bull_mint", "source": "pda:strategy:str:bull,key:market_state", "writable": true },
+            { "name": "bear_vault", "source": "ata:market_state,account:bear_mint,account:bear_token_program", "writable": true },
+            { "name": "bull_vault", "source": "ata:market_state,account:bull_mint,token_program:0", "writable": true },
+            { "name": "receipt", "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint" },
+            { "name": "quote_vault", "source": "ata:market_state,mint:0", "writable": true }
+        ]
+    })
+}
+
+/// `full_document` with `pda_mint_seed`'s accounts and `source` as account `index`.
+fn pda_mint_seed_with(index: usize, source: &str) -> Value {
+    let mut seed = pda_mint_seed();
+    seed["accounts"][index]["source"] = json!(source);
+    with(full_document(), &["seed"], seed)
+}
+
 fn metadata_cases() -> Vec<(&'static str, Value, bool)> {
     let full = full_document;
     vec![
@@ -1280,6 +1323,209 @@ fn metadata_cases() -> Vec<(&'static str, Value, bool)> {
             with(minimal(), &["seed"], json!([])),
             false,
         ),
+        // `account:<name>`: an earlier account of the same section, at the top level or
+        // nested in `pda:`, `ata:` and `token_program_of:`.
+        (
+            "account-ref-pda-mint-ata",
+            with(full_document(), &["seed"], pda_mint_seed()),
+            true,
+        ),
+        (
+            "account-ref-in-init",
+            with(
+                full(),
+                &["init", "accounts", "9"],
+                json!({ "name": "vault_a_again", "source": "pda:strategy:key:account:vault_a,key:account:mint_b" }),
+            ),
+            true,
+        ),
+        (
+            "account-ref-forward",
+            pda_mint_seed_with(0, "pda:strategy:str:bear,key:account:bull_mint"),
+            false,
+        ),
+        (
+            "account-ref-self",
+            pda_mint_seed_with(2, "ata:market_state,account:bear_vault"),
+            false,
+        ),
+        (
+            "account-ref-unknown",
+            pda_mint_seed_with(4, "token_program_of:account:bear"),
+            false,
+        ),
+        (
+            "account-ref-duplicate-name",
+            with(
+                with(full_document(), &["seed"], pda_mint_seed()),
+                &["seed", "accounts", "5", "name"],
+                json!("bear_vault"),
+            ),
+            false,
+        ),
+        // Duplicate names are fine while nothing refers to them.
+        (
+            "duplicate-account-names-unreferenced",
+            with(full(), &["init", "accounts", "1", "name"], json!("mint_a")),
+            true,
+        ),
+        (
+            "account-ref-in-market-state",
+            with(
+                with(full_document(), &["seed"], pda_mint_seed()),
+                &["seed", "market_state"],
+                json!("pda:strategy:key:account:bear_mint"),
+            ),
+            false,
+        ),
+        (
+            "account-ref-unknown-decimals",
+            with(
+                full(),
+                &["init", "args", "0", "decimals_of"],
+                json!("account:mint_c"),
+            ),
+            false,
+        ),
+        (
+            "account-ref-bad-name",
+            pda_mint_seed_with(2, "ata:market_state,account:bear-mint"),
+            false,
+        ),
+        // `ata:<owner>,<mint>,<token_program>`: the token program is any source.
+        (
+            "ata-with-token-program",
+            with(full_document(), &["seed"], explicit_program_seed()),
+            true,
+        ),
+        (
+            "ata-with-fixed-token-program-in-init",
+            with(
+                full(),
+                &["init", "accounts", "2", "source"],
+                json!(format!(
+                    "ata:market_state,input:mint_a,fixed:{TOKEN_2022_PROGRAM_ID}"
+                )),
+            ),
+            true,
+        ),
+        (
+            "ata-token-program-needs-market-in-init",
+            with(
+                full(),
+                &["init", "accounts", "2", "source"],
+                json!("ata:market_state,input:mint_a,token_program:0"),
+            ),
+            false,
+        ),
+        (
+            "ata-four-parts",
+            pda_mint_seed_with(
+                2,
+                "ata:market_state,account:bear_mint,token_program:0,mint:0",
+            ),
+            false,
+        ),
+        (
+            "ata-nested-pda-token-program",
+            pda_mint_seed_with(2, "ata:market_state,account:bear_mint,pda:strategy"),
+            false,
+        ),
+        (
+            "ata-token-program-forward-ref",
+            pda_mint_seed_with(
+                2,
+                "ata:market_state,account:bear_mint,account:bear_token_program",
+            ),
+            false,
+        ),
+        (
+            "account-ref-other-section",
+            with(
+                with(full_document(), &["seed"], pda_mint_seed()),
+                &["init", "accounts", "9"],
+                json!({ "name": "x", "source": "account:bear_mint" }),
+            ),
+            false,
+        ),
+    ]
+}
+
+/// Resolution vectors: a document, what a seeder resolves it with, and the addresses
+/// expected, derived here directly rather than through any resolver.
+fn metadata_resolution_cases() -> Vec<Value> {
+    let strategy = key(7);
+    let seeder = key(40);
+    let quote = key(13);
+    let base = key(14);
+    let pda = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &strategy).0;
+    let ata = pipeline_client::pda::associated_token;
+    let market_state = pda(&[b"counterflow", seeder.as_ref(), quote.as_ref()]);
+    let bear_mint = pda(&[b"bear", market_state.as_ref()]);
+    let bull_mint = pda(&[b"bull", market_state.as_ref()]);
+    let bear_vault = ata(&market_state, &bear_mint, &TOKEN_2022_PROGRAM_ID);
+    let bull_vault = ata(&market_state, &bull_mint, &TOKEN_PROGRAM_ID);
+    let receipt = pda(&[bear_vault.as_ref(), bull_mint.as_ref()]);
+    let quote_vault = ata(&market_state, &quote, &TOKEN_PROGRAM_ID);
+    let document = with(full_document(), &["seed"], pda_mint_seed());
+    assert_eq!(parse_strategy_metadata(&document), Ok(vec![]));
+    let explicit = with(full_document(), &["seed"], explicit_program_seed());
+    assert_eq!(parse_strategy_metadata(&explicit), Ok(vec![]));
+    let shared = |document: Value, name: &str| {
+        json!({
+            "name": name,
+            "document": document,
+            "strategy_program": strategy.to_string(),
+            "seeder": seeder.to_string(),
+            "mints": [quote.to_string(), base.to_string()],
+            "token_programs": [TOKEN_PROGRAM_ID.to_string(), TOKEN_PROGRAM_ID.to_string()],
+            "args": { "amount": "5" },
+        })
+    };
+    let mut explicit_case = shared(explicit, "pda-mint-ata-explicit-program");
+    // No token programs passed in and no RPC: every one comes from the document.
+    explicit_case["other_token_programs"] = json!({});
+    explicit_case["expected"] = json!({
+        "market_state": market_state.to_string(),
+        "accounts": [
+            TOKEN_2022_PROGRAM_ID.to_string(),
+            bear_mint.to_string(),
+            bull_mint.to_string(),
+            bear_vault.to_string(),
+            bull_vault.to_string(),
+            receipt.to_string(),
+            quote_vault.to_string(),
+        ],
+    });
+    vec![
+        explicit_case,
+        json!({
+            "name": "pda-mint-ata",
+            "document": document,
+            "strategy_program": strategy.to_string(),
+            "seeder": seeder.to_string(),
+            "mints": [quote.to_string(), base.to_string()],
+            "token_programs": [TOKEN_PROGRAM_ID.to_string(), TOKEN_PROGRAM_ID.to_string()],
+            // The strategy creates both mints in the seeding call, so nobody can look their
+            // token programs up beforehand: the seeder passes them in.
+            "other_token_programs": {
+                bear_mint.to_string(): TOKEN_2022_PROGRAM_ID.to_string(),
+                bull_mint.to_string(): TOKEN_PROGRAM_ID.to_string(),
+            },
+            "args": { "amount": "5" },
+            "expected": {
+                "market_state": market_state.to_string(),
+                "accounts": [
+                    bear_mint.to_string(),
+                    bull_mint.to_string(),
+                    bear_vault.to_string(),
+                    bull_vault.to_string(),
+                    TOKEN_2022_PROGRAM_ID.to_string(),
+                    receipt.to_string(),
+                    quote_vault.to_string(),
+                ],
+            },
+        }),
     ]
 }
 
@@ -1438,6 +1684,7 @@ fn main() {
         "mints": mint_cases().iter().map(mint_json).collect::<Vec<_>>(),
         "programs": program_cases().iter().map(program_json).collect::<Vec<_>>(),
         "metadata": metadata_cases().into_iter().map(metadata_json).collect::<Vec<_>>(),
+        "metadata_resolution": metadata_resolution_cases(),
         "conformance": conformance_cases().into_iter().map(conformance_json).collect::<Vec<_>>(),
     });
     println!("{}", serde_json::to_string_pretty(&fixtures).unwrap());

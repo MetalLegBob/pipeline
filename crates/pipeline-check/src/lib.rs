@@ -29,6 +29,6 @@ pub use checks::{
     check_market, check_market_with_source, CheckOptions, CHECKS, MAX_COMPUTE_UNITS,
     MAX_TRANSACTION_ACCOUNTS, MAX_TRANSACTION_SIZE, ROUTER_INSUFFICIENT_OUTPUT,
 };
-pub use clone::{clone_market, AccountSource, Cloned, ClusterInfo, SvmSource};
+pub use clone::{clone_market, AccountSize, AccountSource, Cloned, ClusterInfo, SvmSource};
 pub use report::{CheckResult, Report, Source, Status, SCHEMA};
 pub use svm::{executable_sha256, write_token_account};

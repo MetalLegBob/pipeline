@@ -390,6 +390,65 @@ fn token_accounts_are_checked_for_owner_mint_and_kind() {
     );
     extended[165] = 2;
     assert!(check(&extended, &market::TOKEN_2022_PROGRAM_ID, &owner).is_ok());
+    // A longer Token-2022 account still needs the account-type byte.
+    let mut longer = extended.clone();
+    longer.resize(400, 0);
+    assert!(check(&longer, &market::TOKEN_2022_PROGRAM_ID, &owner).is_ok());
+    longer[165] = 1;
+    assert_eq!(
+        check(&longer, &market::TOKEN_2022_PROGRAM_ID, &owner),
+        wrong
+    );
+}
+
+/// A multisig is 355 bytes: a threshold, a signer count, an initialised flag and eleven
+/// signer keys, all chosen by its creator. With a mint whose first three bytes are a
+/// valid header (ground for, or chosen in a test) and signer keys that spell out the
+/// rest, its bytes match a token account's at every offset the check reads. Its length
+/// gives it away.
+#[test]
+fn a_multisig_shaped_like_a_token_account_is_refused() {
+    let owner = Pubkey::new_unique();
+    let mut mint_bytes = Pubkey::new_unique().to_bytes();
+    mint_bytes[..3].copy_from_slice(&[1, 11, 1]);
+    let mint = Pubkey::new_from_array(mint_bytes);
+    let mut data = vec![0u8; 355];
+    data[..32].copy_from_slice(mint.as_ref());
+    data[32..64].copy_from_slice(owner.as_ref());
+    data[108] = 1;
+    data[165] = 2;
+    for token_program in [TOKEN_PROGRAM_ID, market::TOKEN_2022_PROGRAM_ID] {
+        let key = Pubkey::new_unique();
+        let mut lamports = 0;
+        let mut bytes = data.clone();
+        let info = AccountInfo::new(
+            &key,
+            false,
+            true,
+            &mut lamports,
+            &mut bytes,
+            &token_program,
+            false,
+        );
+        assert_eq!(
+            check_token_account(&info, &owner, &mint),
+            Err(CpiError::WrongTokenAccount.into())
+        );
+    }
+}
+
+/// A hook on either mint can run one level below a strategy's transfer: the output's,
+/// or the input's when the strategy refunds unused input.
+#[test]
+fn a_swap_with_a_hook_on_either_mint_needs_four_levels() {
+    use crate::depth::{swap_fits, swap_levels, HOOKED_SWAP_LEVELS, SWAP_LEVELS};
+    assert_eq!(swap_levels(false, false), SWAP_LEVELS);
+    assert_eq!(swap_levels(true, false), HOOKED_SWAP_LEVELS);
+    assert_eq!(swap_levels(false, true), HOOKED_SWAP_LEVELS);
+    assert_eq!(swap_levels(true, true), HOOKED_SWAP_LEVELS);
+    assert_eq!((SWAP_LEVELS, HOOKED_SWAP_LEVELS), (3, 4));
+    // Off-chain the stack height is 0, so everything fits under the limit of five.
+    assert!(swap_fits(true, true));
 }
 
 /// The Anchor accounts struct and context put the same accounts in the same order.

@@ -23,7 +23,10 @@
 //! programs. It does not check whose token accounts the trader's input and output are,
 //! beyond the trader signing for the input. A calling program that signs as the trader
 //! must check that the output account is its own ([`check_token_account`]), or whoever
-//! builds the transaction can send the output elsewhere.
+//! builds the transaction can send the output elsewhere. On a route it must check every
+//! hop's input and output accounts, not only the ends: the router chains hops by
+//! address, so a middle account of someone else's (one that approved the trader as its
+//! delegate) would keep whatever a later hop refunds or leaves unspent.
 //!
 //! See [`depth`] for the call-depth budget: a swap whose transfers run a Token-2022
 //! transfer hook needs four levels below the caller, so only a top-level instruction can
@@ -385,8 +388,12 @@ pub struct RouteHopAccounts<'a, 'info> {
     pub market: &'a AccountInfo<'info>,
     pub market_state: &'a AccountInfo<'info>,
     /// The first hop's input is the trader's input; each later hop's input must be the
-    /// previous hop's output account.
+    /// previous hop's output account. The router checks only that chaining, never whose
+    /// account it is: a calling program must check it with [`check_token_account`].
     pub trader_input: &'a AccountInfo<'info>,
+    /// Where the hop's output arrives: the next hop's input, or the route's output.
+    /// The router doesn't check whose it is: a calling program must check it with
+    /// [`check_token_account`].
     pub trader_output: &'a AccountInfo<'info>,
     pub input_vault: &'a AccountInfo<'info>,
     pub input_mint: &'a AccountInfo<'info>,

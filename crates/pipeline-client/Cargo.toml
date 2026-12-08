@@ -1,6 +1,6 @@
 [package]
 name = "pipeline-client"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Addresses, instruction builders and account decoders for the Pipeline router"
@@ -22,4 +22,10 @@ url = "2"
 [dev-dependencies]
 base64 = "0.22"
 pipeline-events = { path = "../pipeline-events", version = "0.3.0" }
+proptest = "1"
+# Only for the differential test of the hook resolver against the SPL library Token-2022 uses.
+solana-pubkey-v3 = { package = "solana-pubkey", version = "3" }
+spl-discriminator = "0.5"
+spl-tlv-account-resolution = "0.11"
+spl-type-length-value = "0.9"
 spl-token-2022-interface = "3.1.2"

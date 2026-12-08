@@ -65,7 +65,7 @@ than the cluster's.
 Example (devnet, 2026-11-09):
 
 ```
-Pipeline check 0.4.0
+Pipeline check 0.5.0
   market    2u5ep2aLFzp2SACkG5ZLUrAkEY7vCzm2vL56Q6YiQxb9
   strategy  9mAV3pMKXx67poy98jHizWM6TEeKJ5g48ZeD83xFa1UF  sha256 062e4c0bf1c8fa0151f2d49599ae577b3fc923affb466f39a05a5fb23e8b1cfa
   router    PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34  sha256 2558d884788d5bb8df3113836dc937858249ed4f4823852b251208f5eb32237e
@@ -120,8 +120,11 @@ Result: PASS (13 pass, 0 warn, 0 fail, 1 skip)
 - **Swaps** go through the router's real `swap`, each in a fresh clone of the market, with a
   1.4M compute limit, by a trader holding exactly the most the swap may cost
   (`fees::max_total_spend`). Traders get fresh random keys on every run, so a strategy can't recognise the checker's traders and treat them specially.
-- **Transfer-hook accounts** are resolved from the mint's extra-account-meta list for the
-  trader-to-vault and vault-to-trader transfers.
+- **Transfer-hook accounts** are resolved from the mint's extra-account-meta list with
+  `pipeline_client::hooks`, as the hosted API does, for every transfer a swap makes: the
+  trade, the strategy's refund of input it doesn't keep, Pipeline's fee and the payout, with
+  the quote's amounts. Resolving reads at most 64 accounts (the hosted API's limit too),
+  only the first 512 bytes of each but the validation account, and derives each PDA once.
 
 ## Checks
 
@@ -185,11 +188,18 @@ bytes hashed.
   but a busy market can still move a few slots between requests; the CLI prints the range.
 - When cloning, hook accounts that depend on the transfer amount are fetched for an amount
   of zero; a hook that derives accounts from the amount may then fail its swaps (a false
-  Fail, never a false Pass). Library runs on your own VM aren't affected.
+  Fail, never a false Pass). Library runs on your own VM aren't affected. Cloning sizes the
+  accounts a hook names (in batches, a program with its ProgramData) before fetching them,
+  and copies at most 64 of them and 32 MiB for a market; one that grew past the budget
+  between sizing and fetching is dropped. What is left out, and a list that can't be
+  resolved, is noted; what is left out can still be cloned for the strategy.
+- Over RPC, an account batch whose response passes 64 MiB is fetched again one account at
+  a time, each response at most 16 MiB. Sizes come from the RPC's `space`; one that doesn't
+  report it has the account downloaded instead, within the hook budget.
 - Trades use fresh traders. Accounts a strategy lists only for a particular trader (a
   per-user PDA, say) are not cloned; for a new trader they wouldn't exist anyway.
 - Trader accounts are written as initialized even for mints whose accounts start frozen; the
   market's own accounts keep their real state (and `mint_extensions` warns).
-- A hook whose extra accounts depend on the destination gets the list for the main
-  transfer; the router passes one list for every transfer of a mint.
+- The router passes one list for every transfer of a mint; the checks build it from all
+  of them, as the hosted API does.
 - `pipeline_market_info` is called with only the market state.

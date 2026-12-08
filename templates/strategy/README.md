@@ -150,6 +150,11 @@ if the strategy follows these. Each is marked in `src/lib.rs`; the Pipeline repo
   router to record any account your program owns.
 - **List every account a swap needs** in `pipeline_resolve_accounts`.
 - **Refuse to price an empty side**, and make the first deposit add both tokens.
+- **Check the vaults still hold the reserves** after a swap's transfers. Prices come from
+  the recorded reserves, so if anything else moved tokens out of a vault (a mint's
+  permanent delegate can), `pipeline_swap` refuses to trade rather than misprice, and
+  `deposit` refuses liquidity. The pool resumes once someone sends the missing tokens
+  straight to the vault (a plain transfer, not a deposit).
 - **Be deterministic** and keep quotes under 200,000 compute units, the quoter's default
   cap.
 

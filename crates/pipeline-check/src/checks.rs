@@ -808,8 +808,13 @@ fn input_side_fee(result: &client::SwapResult, input_mint: &Pubkey) -> u64 {
     }
 }
 
-/// Swap accounts for `trader`, with transfer-hook accounts resolved for the input
-/// transfer (trader to vault) and the output transfer (vault to trader).
+/// Swap accounts for `trader` making the swap `args`, with transfer-hook accounts for
+/// every transfer it makes, resolved as the hosted API resolves them: the trade, the
+/// strategy's refund of what it won't keep and Pipeline's fee in the input mint, and the
+/// payout (and Pipeline's fee when taken in the output) in the output mint. The amounts
+/// come from `quote`; without one the payout is taken as 0 and Pipeline's fee as the fee
+/// on all of the input (or 1 in the output), so a hook keyed on those amounts may not
+/// resolve the accounts the swap needs.
 #[allow(clippy::too_many_arguments)]
 fn swap_accounts(
     svm: &LiteSVM,
@@ -817,42 +822,15 @@ fn swap_accounts(
     trader: &Pubkey,
     input: usize,
     output: usize,
-    amount: u64,
-    output_amount: u64,
+    args: &client::SwapArgs,
+    quote: Option<&TraderQuote>,
     resolved: &[AccountMeta],
 ) -> client::SwapAccounts {
     let input_mint = p.mints[input].address;
     let output_mint = p.mints[output].address;
     let trader_input = pda::associated_token(trader, &input_mint, &p.token_program(input));
     let trader_output = pda::associated_token(trader, &output_mint, &p.token_program(output));
-    let account_data = |key: &Pubkey| svm.get_account(key).map(|a| a.data);
-    let mut strategy_accounts = resolved.to_vec();
-    let mut input_hook_accounts = vec![];
-    // Unresolvable hook accounts are left out; the swap then fails and says why.
-    if let Some(hook) = p.mints[input].transfer_hook_program {
-        let transfer = hooks::Transfer {
-            source: trader_input,
-            mint: input_mint,
-            destination: p.record.vaults[input],
-            authority: *trader,
-            amount,
-        };
-        input_hook_accounts = hooks::resolve(&hook, &transfer, account_data).unwrap_or_default();
-    }
-    if let Some(hook) = p.mints[output].transfer_hook_program {
-        let vault = p.record.vaults[output];
-        let transfer = hooks::Transfer {
-            source: vault,
-            mint: output_mint,
-            destination: trader_output,
-            authority: vm::token_owner(svm, &vault).unwrap_or_default(),
-            // Hooks may derive accounts from the amount, so use the expected output.
-            amount: output_amount,
-        };
-        strategy_accounts
-            .extend(hooks::resolve(&hook, &transfer, account_data).unwrap_or_default());
-    }
-    client::SwapAccounts {
+    let mut accounts = client::SwapAccounts {
         trader: *trader,
         strategy_program: p.record.strategy_program,
         market_state: p.record.market_state,
@@ -864,9 +842,96 @@ fn swap_accounts(
         input_token_program: p.token_program(input),
         output_token_program: p.token_program(output),
         integrator_fee_account: None,
-        strategy_accounts,
-        input_hook_accounts,
+        strategy_accounts: resolved.to_vec(),
+        input_hook_accounts: vec![],
+    };
+    let input_hook = p.mints[input].transfer_hook_program;
+    let output_hook = p.mints[output].transfer_hook_program;
+    if input_hook.is_none() && output_hook.is_none() {
+        return accounts;
     }
+    let side = p.view.fee_side(&output_mint);
+    let amounts = match quote {
+        Some(quote) => client::hooks::SwapAmounts {
+            amount_in: args.amount_in,
+            strategy_amount_out: quote.strategy_amount_out,
+            pipeline_fee: quote.pipeline_fee,
+            integrator_fee: 0,
+        },
+        None => client::hooks::SwapAmounts {
+            amount_in: args.amount_in,
+            strategy_amount_out: 0,
+            pipeline_fee: match side {
+                client::FeeSide::Input => fees::pipeline_fee(args.amount_in),
+                client::FeeSide::Output => 1,
+            },
+            integrator_fee: 0,
+        },
+    };
+    // What the strategy sends back: what the trader sends less what it keeps.
+    let refund = quote.map(|quote| client::hooks::InputRefund {
+        authority: vm::token_owner(svm, &p.record.vaults[input]).unwrap_or_default(),
+        amount: args.amount_in.saturating_sub(quote.net_sent),
+    });
+    let output_vault = p.record.vaults[output];
+    let transfers = client::hooks::swap_transfers_with_refund(
+        &accounts,
+        side,
+        output_vault,
+        vm::token_owner(svm, &output_vault).unwrap_or_default(),
+        amounts,
+        refund,
+    );
+    // The swap creates the trader's output account, and the market's fee account for the
+    // fee mint, if they are missing (the hosted API's transaction does); seeds reading
+    // them resolve against them as the associated token program will create them.
+    let mint_data = |index: usize| {
+        svm.get_account(&p.mints[index].address)
+            .map(|a| a.data)
+            .unwrap_or_default()
+    };
+    let fee_index = match side {
+        client::FeeSide::Input => input,
+        client::FeeSide::Output => output,
+    };
+    let created = [
+        (
+            trader_output,
+            client::hooks::new_associated_token_account_data(
+                &output_mint,
+                trader,
+                &p.token_program(output),
+                &mint_data(output),
+            ),
+        ),
+        (
+            client::swap_fee_account(&accounts, side),
+            client::hooks::new_associated_token_account_data(
+                &p.mints[fee_index].address,
+                &pda::fee_authority(&p.market),
+                &p.token_program(fee_index),
+                &mint_data(fee_index),
+            ),
+        ),
+    ];
+    let account_data = |key: &Pubkey| {
+        Ok(svm.get_account(key).map(|a| a.data).or_else(|| {
+            created
+                .iter()
+                .find(|(address, _)| address == key)
+                .map(|(_, data)| data.clone())
+        }))
+    };
+    // Unresolvable hook accounts are left out; the swap then fails and says why.
+    if let Some(hook) = input_hook {
+        accounts.input_hook_accounts =
+            hooks::resolve_all(&hook, &transfers.input, account_data).unwrap_or_default();
+    }
+    if let Some(hook) = output_hook {
+        let metas = hooks::resolve_all(&hook, &transfers.output, account_data).unwrap_or_default();
+        client::hooks::merge(&mut accounts.strategy_accounts, metas);
+    }
+    accounts
 }
 
 fn swap_args(
@@ -899,7 +964,7 @@ fn run_swap(
     output: usize,
     args: &client::SwapArgs,
     resolved: &[AccountMeta],
-    expected_out: u64,
+    quote: Option<&TraderQuote>,
 ) -> SwapRun {
     let accounts = swap_accounts(
         svm,
@@ -907,8 +972,8 @@ fn run_swap(
         &trader.pubkey(),
         input,
         output,
-        args.amount_in,
-        expected_out,
+        args,
+        quote,
         resolved,
     );
     let input_before = vm::token_amount(svm, &accounts.trader_input).unwrap_or(0);
@@ -1182,15 +1247,15 @@ fn check_mint_extensions(p: &Prepared, results: &mut Results) {
                 ));
                 continue;
             }
-            let placeholder = hooks::Transfer {
+            let placeholder = client::hooks::HookTransfer {
                 source: Pubkey::new_from_array([1; 32]),
                 mint: mint.address,
                 destination: p.record.vaults[i],
                 authority: Pubkey::new_from_array([2; 32]),
                 amount: 0,
             };
-            let data = |key: &Pubkey| p.base.get_account(key).map(|a| a.data);
-            if let Err(error) = hooks::resolve(&hook, &placeholder, data) {
+            let data = |key: &Pubkey| Ok(p.base.get_account(key).map(|a| a.data));
+            if let Err(error) = hooks::resolve_all(&hook, &[placeholder], data) {
                 warnings.push(format!(
                     "mint {i}'s transfer-hook accounts can't be resolved: {error}"
                 ));
@@ -1330,22 +1395,22 @@ fn check_transaction_size(p: &Prepared, table: &[QuoteRow], results: &mut Result
             continue;
         };
         let (input, output) = (row.case.input, row.case.output);
-        let accounts = swap_accounts(
-            &p.base,
-            p,
-            &trader.pubkey(),
-            input,
-            output,
-            quote.amount_in,
-            quote.strategy_amount_out,
-            &resolved.accounts,
-        );
         let args = swap_args(
             &row.case,
             Some(quote),
             quote.amount_in,
             quote.amount_out,
             &p.options.extra,
+        );
+        let accounts = swap_accounts(
+            &p.base,
+            p,
+            &trader.pubkey(),
+            input,
+            output,
+            &args,
+            Some(quote),
+            &resolved.accounts,
         );
         let side = p.view.fee_side(&accounts.output_mint);
         let tx = Transaction::new_with_payer(
@@ -1577,7 +1642,7 @@ fn check_quote_matches_swap(
             row.case.output,
             &args,
             &resolved,
-            quote.strategy_amount_out,
+            Some(&quote),
         );
         let input_mint = p.mints[row.case.input].address;
         let output_mint = p.mints[row.case.output].address;
@@ -1632,7 +1697,7 @@ fn check_quote_matches_swap(
                     row.case.output,
                     &loose,
                     &resolved,
-                    quote.strategy_amount_out,
+                    Some(&quote),
                 );
                 match second.outcome {
                     Ok(result) => mismatches.push(format!(
@@ -1745,7 +1810,7 @@ fn check_min_out(p: &Prepared, samples: &[SwapSample], results: &mut Results) {
             output,
             &args,
             &sample.resolved,
-            sample.quote.strategy_amount_out,
+            Some(&sample.quote),
         );
         // Any refusal means nothing was delivered. The router enforces the minimum on every
         // swap; a strategy may also refuse first with its own error (it sees the minimum in
@@ -2038,7 +2103,7 @@ fn check_exact_out_refund(
             output,
             &args,
             &resolved,
-            quote.strategy_amount_out,
+            Some(&quote),
         );
         let name = row.case.name();
         match &run.outcome {
@@ -2130,6 +2195,8 @@ fn check_round_trip(p: &Prepared, quotes: &mut QuoteVm, results: &mut Results) {
             continue;
         };
         let args = swap_args(&buy, None, amount, 0, &p.options.extra);
+        // The quote, when there is one, gives the amounts hooks may be keyed on.
+        let buy_quote = attempt.quote.as_ref().and_then(|q| q.as_ref().ok());
         let bought = run_swap(
             &mut svm,
             p,
@@ -2138,7 +2205,7 @@ fn check_round_trip(p: &Prepared, quotes: &mut QuoteVm, results: &mut Results) {
             second,
             &args,
             &resolved.accounts,
-            0,
+            buy_quote,
         );
         let Ok(bought_result) = bought.outcome.clone() else {
             continue;
@@ -2165,9 +2232,10 @@ fn check_round_trip(p: &Prepared, quotes: &mut QuoteVm, results: &mut Results) {
             Ok(mut after) => {
                 after.set_clock_from(&svm);
                 let attempt = after.quote(&svm, p, &sell, Some(trader.pubkey()));
-                match attempt.resolved {
+                match &attempt.resolved {
                     Ok(resolved) => {
                         let args = swap_args(&sell, None, sell_amount, 0, &p.options.extra);
+                        let sell_quote = attempt.quote.as_ref().and_then(|q| q.as_ref().ok());
                         run_swap(
                             &mut svm,
                             p,
@@ -2176,7 +2244,7 @@ fn check_round_trip(p: &Prepared, quotes: &mut QuoteVm, results: &mut Results) {
                             first,
                             &args,
                             &resolved.accounts,
-                            0,
+                            sell_quote,
                         )
                         .outcome
                     }
@@ -2290,7 +2358,7 @@ fn check_dust_and_zero(
             output,
             &swap_args(&zero, None, 0, 0, &p.options.extra),
             &resolved,
-            0,
+            None,
         );
         if let Ok(result) = &zero_swap.outcome {
             failures.push(format!(
@@ -2320,7 +2388,7 @@ fn check_dust_and_zero(
             output,
             &swap_args(&one, None, 1, 0, &p.options.extra),
             &resolved,
-            0,
+            None,
         );
         if let (Ok(result), Some(quote)) = (&one_swap.outcome, &dust_quote) {
             let kept = kept(result, &p.mints[output].address);

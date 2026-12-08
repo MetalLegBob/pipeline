@@ -211,8 +211,14 @@ export type AccountSource =
     | { kind: 'fixed'; address: Address }
     | { kind: 'input'; name: string }
     | { kind: 'pda'; program: Address | 'strategy'; seeds: PdaSeed[] }
-    | { kind: 'ata'; owner: AccountSource; mint: AccountSource }
-    | { kind: 'token_program_of'; mint: AccountSource };
+    /**
+     * With `tokenProgram` (`ata:<owner>,<mint>,<token_program>`) the token program is given;
+     * without, it is the mint's, looked up when resolving.
+     */
+    | { kind: 'ata'; owner: AccountSource; mint: AccountSource; tokenProgram?: AccountSource }
+    | { kind: 'token_program_of'; mint: AccountSource }
+    /** The address an earlier account of the same section's `accounts` resolved to. */
+    | { kind: 'account'; name: string };
 
 const SIMPLE_SOURCES = [
     'wallet',
@@ -243,11 +249,15 @@ const HEX = /^(?:[0-9a-fA-F]{2})*$/;
  * | `input:<name>` | An address the user enters |
  * | `pda:<program>:<seed>,<seed>…` | A PDA of `<program>` (an address, or `strategy`) |
  * | `ata:<owner>,<mint>` | An associated token account; `<owner>` and `<mint>` are sources |
+ * | `ata:<owner>,<mint>,<token_program>` | The same, under the token program given by a source, so the mint need not exist yet |
  * | `token_program_of:<mint>` | The token program that owns a mint given by a source |
+ * | `account:<name>` | The address of an earlier account in the same section's `accounts`, by its `name` |
  *
  * A `pda:` seed is `str:<text>` (no commas), `hex:<bytes>`, `key:<source>` or
  * `arg:<name>` (the argument's Borsh bytes). Sources nested in `pda:`, `ata:` and
- * `token_program_of:` cannot themselves be `pda:` or `ata:` sources.
+ * `token_program_of:` cannot themselves be `pda:` or `ata:` sources, but can be
+ * `account:` sources, so `ata:market_state,account:mint` is the associated token account
+ * of a mint that an earlier account derives as a PDA.
  */
 export function parseAccountSource(text: string): AccountSource | string {
     return parseSource(text);
@@ -274,24 +284,30 @@ function parseSource(text: string): AccountSource | string {
             return isAddress(rest) ? { kind: 'fixed', address: rest } : `"${text}": not an address`;
         case 'input':
             return NAME.test(rest) ? { kind: 'input', name: rest } : `"${text}": invalid input name`;
+        case 'account':
+            return NAME.test(rest) ? { kind: 'account', name: rest } : `"${text}": invalid account name`;
         case 'token_program_of': {
             const mint = parseNested(rest, text);
             return typeof mint === 'string' ? mint : { kind: 'token_program_of', mint };
         }
         case 'ata': {
             const parts = rest.split(',');
-            if (parts.length !== 2) {
-                return `"${text}": expected ata:<owner>,<mint>`;
+            if (parts.length !== 2 && parts.length !== 3) {
+                return `"${text}": expected ata:<owner>,<mint> or ata:<owner>,<mint>,<token_program>`;
             }
             const owner = parseNested(parts[0]!, text);
-            const mint = parseNested(parts[1]!, text);
             if (typeof owner === 'string') {
                 return owner;
             }
+            const mint = parseNested(parts[1]!, text);
             if (typeof mint === 'string') {
                 return mint;
             }
-            return { kind: 'ata', owner, mint };
+            if (parts.length === 2) {
+                return { kind: 'ata', owner, mint };
+            }
+            const tokenProgram = parseNested(parts[2]!, text);
+            return typeof tokenProgram === 'string' ? tokenProgram : { kind: 'ata', owner, mint, tokenProgram };
         }
         case 'pda':
             return parsePda(rest, text);
@@ -367,13 +383,37 @@ function anySource(source: AccountSource, test: (source: AccountSource) => boole
     }
     switch (source.kind) {
         case 'ata':
-            return anySource(source.owner, test) || anySource(source.mint, test);
+            return (
+                anySource(source.owner, test) ||
+                anySource(source.mint, test) ||
+                (source.tokenProgram !== undefined && anySource(source.tokenProgram, test))
+            );
         case 'token_program_of':
             return anySource(source.mint, test);
         case 'pda':
             return source.seeds.some((seed) => seed.kind === 'key' && anySource(seed.source, test));
         default:
             return false;
+    }
+}
+
+/** The names of the accounts a source refers to with `account:<name>`, nested ones included. */
+export function sourceAccountRefs(source: AccountSource): string[] {
+    switch (source.kind) {
+        case 'account':
+            return [source.name];
+        case 'ata':
+            return [
+                ...sourceAccountRefs(source.owner),
+                ...sourceAccountRefs(source.mint),
+                ...(source.tokenProgram ? sourceAccountRefs(source.tokenProgram) : []),
+            ];
+        case 'token_program_of':
+            return sourceAccountRefs(source.mint);
+        case 'pda':
+            return source.seeds.flatMap((seed) => (seed.kind === 'key' ? sourceAccountRefs(seed.source) : []));
+        default:
+            return [];
     }
 }
 
@@ -478,7 +518,59 @@ class Checker {
 /** The part of the document an account source appears in, which decides what it may use. */
 type Section = 'init' | 'seed';
 
-function checkArgs(c: Checker, value: unknown, path: string, section: Section): Set<string> {
+/**
+ * Which of the section's accounts an `account:<name>` source may refer to: none (the
+ * market state, which is resolved before any account), those before account `i` (which
+ * resolve first), or any (a `decimals_of` hint, which nothing else depends on).
+ */
+type AccountRefs = { kind: 'none' } | { kind: 'before'; index: number } | { kind: 'any' };
+
+/** What a source in one place of a section may refer to. */
+type Scope = {
+    section: Section;
+    argNames: Set<string>;
+    /** The section's account names, in order (`null` where an account has no string name). */
+    accounts: (string | null)[];
+    refs: AccountRefs;
+};
+
+/** The `name` of each item of a section's `accounts`, in order. */
+function accountNames(value: unknown): (string | null)[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.map((account: unknown) => {
+        if (account === null || typeof account !== 'object' || Array.isArray(account)) {
+            return null;
+        }
+        const name = (account as Json).name;
+        return typeof name === 'string' ? name : null;
+    });
+}
+
+function checkAccountRef(c: Checker, path: string, name: string, scope: Scope): void {
+    const positions = scope.accounts.flatMap((n, i) => (n === name ? [i] : []));
+    const refers = `"account:${name}"`;
+    if (scope.refs.kind === 'none') {
+        c.error(path, `${refers}: account sources can only be used in accounts and decimals_of`);
+    } else if (positions.length === 0) {
+        c.error(path, `${refers} refers to unknown account "${name}"`);
+    } else if (positions.length > 1) {
+        c.error(path, `${refers} is ambiguous: more than one account is named "${name}"`);
+    } else if (scope.refs.kind === 'before' && positions[0] === scope.refs.index) {
+        c.error(path, `${refers}: an account cannot refer to itself`);
+    } else if (scope.refs.kind === 'before' && positions[0]! > scope.refs.index) {
+        c.error(path, `${refers} refers to a later account: an account can only refer to accounts before it`);
+    }
+}
+
+function checkArgs(
+    c: Checker,
+    value: unknown,
+    path: string,
+    section: Section,
+    accounts: (string | null)[],
+): Set<string> {
     const names = new Set<string>();
     const args = c.array(value, path, 32) ?? [];
     args.forEach((arg, i) => {
@@ -499,13 +591,19 @@ function checkArgs(c: Checker, value: unknown, path: string, section: Section): 
         c.string(arg.label, `${p}.label`, 64);
         c.string(arg.description, `${p}.description`, 1000);
         if (c.string(arg.decimals_of, `${p}.decimals_of`, 256)) {
-            checkSource(c, arg.decimals_of, `${p}.decimals_of`, section, names);
+            checkSource(c, arg.decimals_of, `${p}.decimals_of`, {
+                section,
+                argNames: names,
+                accounts,
+                refs: { kind: 'any' },
+            });
         }
     });
     return names;
 }
 
-function checkSource(c: Checker, text: string, path: string, section: Section, argNames: Set<string>): void {
+function checkSource(c: Checker, text: string, path: string, scope: Scope): void {
+    const { section, argNames } = scope;
     const source = parseAccountSource(text);
     if (typeof source === 'string') {
         c.error(path, source);
@@ -527,9 +625,19 @@ function checkSource(c: Checker, text: string, path: string, section: Section, a
             }
         }
     }
+    for (const name of sourceAccountRefs(source)) {
+        checkAccountRef(c, path, name, scope);
+    }
 }
 
-function checkAccounts(c: Checker, value: unknown, path: string, section: Section, argNames: Set<string>): void {
+function checkAccounts(
+    c: Checker,
+    value: unknown,
+    path: string,
+    section: Section,
+    argNames: Set<string>,
+    names: (string | null)[],
+): void {
     const accounts = c.array(value, path, 64) ?? [];
     accounts.forEach((account, i) => {
         const p = `${path}[${i}]`;
@@ -538,7 +646,12 @@ function checkAccounts(c: Checker, value: unknown, path: string, section: Sectio
         }
         c.string(account.name, `${p}.name`, 64, true);
         if (c.string(account.source, `${p}.source`, 512, true)) {
-            checkSource(c, account.source, `${p}.source`, section, argNames);
+            checkSource(c, account.source, `${p}.source`, {
+                section,
+                argNames,
+                accounts: names,
+                refs: { kind: 'before', index: i },
+            });
         }
         c.boolean(account.signer, `${p}.signer`);
         c.boolean(account.writable, `${p}.writable`);
@@ -551,14 +664,20 @@ function checkInit(c: Checker, init: unknown): void {
     }
     c.string(init.description, 'init.description', 2000);
     c.string(init.idl_type, 'init.idl_type', 128);
-    const argNames = checkArgs(c, init.args, 'init.args', 'init');
+    const names = accountNames(init.accounts);
+    const argNames = checkArgs(c, init.args, 'init.args', 'init', names);
     if (c.string(init.market_state, 'init.market_state', 512) && init.market_state !== 'new_keypair') {
-        checkSource(c, init.market_state, 'init.market_state', 'init', argNames);
+        checkSource(c, init.market_state, 'init.market_state', {
+            section: 'init',
+            argNames,
+            accounts: names,
+            refs: { kind: 'none' },
+        });
         if (init.market_state === 'market_state' || init.market_state === 'market') {
             c.error('init.market_state', 'cannot refer to the market itself');
         }
     }
-    checkAccounts(c, init.accounts, 'init.accounts', 'init', argNames);
+    checkAccounts(c, init.accounts, 'init.accounts', 'init', argNames, names);
 }
 
 function checkSeed(c: Checker, seed: unknown): void {
@@ -567,19 +686,25 @@ function checkSeed(c: Checker, seed: unknown): void {
     }
     c.string(seed.description, 'seed.description', 2000);
     c.string(seed.idl_type, 'seed.idl_type', 128);
-    const argNames = checkArgs(c, seed.args, 'seed.args', 'seed');
+    const names = accountNames(seed.accounts);
+    const argNames = checkArgs(c, seed.args, 'seed.args', 'seed', names);
     if (c.string(seed.market_state, 'seed.market_state', 512)) {
         // The seeder can't sign for a fresh keypair: the address must be derivable.
         if (seed.market_state === 'new_keypair') {
             c.error('seed.market_state', '"new_keypair" isn\'t available in seed');
         } else {
-            checkSource(c, seed.market_state, 'seed.market_state', 'seed', argNames);
+            checkSource(c, seed.market_state, 'seed.market_state', {
+                section: 'seed',
+                argNames,
+                accounts: names,
+                refs: { kind: 'none' },
+            });
             if (seed.market_state === 'market_state' || seed.market_state === 'market') {
                 c.error('seed.market_state', 'cannot refer to the market itself');
             }
         }
     }
-    checkAccounts(c, seed.accounts, 'seed.accounts', 'seed', argNames);
+    checkAccounts(c, seed.accounts, 'seed.accounts', 'seed', argNames, names);
 }
 
 /**

@@ -15,6 +15,8 @@ import {
     FLAGS,
     inspectProgram,
     parseStrategyMetadata,
+    resolveSeedAccounts,
+    type MetadataSeed,
 } from '../src/index.js';
 
 type FixtureAccount = { owner: string; executable: boolean; data: string } | null;
@@ -30,6 +32,17 @@ type TrustFacts = {
         expected: Record<string, unknown>;
     }[];
     metadata: { name: string; document: unknown; ok: boolean; errors: string[]; warnings: string[] }[];
+    metadata_resolution: {
+        name: string;
+        document: { seed: MetadataSeed };
+        strategy_program: Address;
+        seeder: Address;
+        mints: Address[];
+        token_programs: Address[];
+        other_token_programs: Record<string, Address>;
+        args: Record<string, string>;
+        expected: { market_state: Address; accounts: Address[] };
+    }[];
     conformance: {
         name: string;
         body: string;
@@ -122,6 +135,26 @@ describe('shared trust-facts vectors', () => {
             expect(result.ok).toBe(fixture.ok);
             expect(result.ok ? [] : [...result.errors].sort()).toEqual(fixture.errors);
             expect(result.ok ? [...result.warnings].sort() : []).toEqual(fixture.warnings);
+        });
+    }
+
+    for (const fixture of fixtures.metadata_resolution) {
+        it(`resolves metadata ${fixture.name} to the addresses derived in Rust`, async () => {
+            expect(parseStrategyMetadata(fixture.document)).toMatchObject({ ok: true, warnings: [] });
+            const resolved = await resolveSeedAccounts({
+                seed: fixture.document.seed,
+                strategyProgram: fixture.strategy_program,
+                seeder: fixture.seeder,
+                mints: fixture.mints,
+                tokenPrograms: fixture.token_programs,
+                otherTokenPrograms: fixture.other_token_programs,
+                args: fixture.args,
+            });
+            expect(resolved.marketState).toBe(fixture.expected.market_state);
+            expect(resolved.accounts.map((account) => account.address)).toEqual(fixture.expected.accounts);
+            // Every account by name, for `decimals_of: "account:bear_mint"`.
+            const names = fixture.document.seed.accounts!.map((account) => account.name);
+            expect(names.map((name) => resolved.accountAddresses[name])).toEqual(fixture.expected.accounts);
         });
     }
 

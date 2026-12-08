@@ -115,6 +115,29 @@ fn metadata_documents_validate_the_same() {
     }
 }
 
+/// The SDK resolves these; here, every resolution document must be valid metadata and
+/// every expected address a real address.
+#[test]
+fn metadata_resolution_documents_are_valid() {
+    let cases = fixtures()["metadata_resolution"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(!cases.is_empty());
+    for case in cases {
+        assert_eq!(
+            parse_strategy_metadata(&case["document"]),
+            Ok(vec![]),
+            "{}",
+            case["name"]
+        );
+        pubkey(&case["expected"]["market_state"]);
+        for address in case["expected"]["accounts"].as_array().unwrap() {
+            pubkey(address);
+        }
+    }
+}
+
 #[test]
 fn conformance_reports_evaluate_the_same() {
     for case in fixtures()["conformance"].as_array().unwrap() {

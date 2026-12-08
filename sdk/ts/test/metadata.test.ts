@@ -9,6 +9,7 @@ import {
     fetchStrategyMetadata,
     parseAccountSource,
     parseStrategyMetadata,
+    sourceAccountRefs,
     resolveMetadataUri,
     STRATEGY_METADATA_SCHEMA,
     type FetchLike,
@@ -192,6 +193,66 @@ describe('parseAccountSource', () => {
         expect(typeof parseAccountSource('pda:strategy:salt:1')).toBe('string');
     });
 
+    it('parses account references, nested in pda, ata and token_program_of too', () => {
+        expect(parseAccountSource('account:bear_mint')).toEqual({ kind: 'account', name: 'bear_mint' });
+        expect(parseAccountSource('ata:market_state,account:bear_mint')).toEqual({
+            kind: 'ata',
+            owner: { kind: 'market_state' },
+            mint: { kind: 'account', name: 'bear_mint' },
+        });
+        const pda = parseAccountSource('pda:strategy:key:account:a,str:s,key:account:b');
+        expect(typeof pda === 'object' && sourceAccountRefs(pda)).toEqual(['a', 'b']);
+        const program = parseAccountSource('token_program_of:account:m');
+        expect(typeof program === 'object' && sourceAccountRefs(program)).toEqual(['m']);
+        expect(parseAccountSource('ata:market_state,account:m,token_program:1')).toEqual({
+            kind: 'ata',
+            owner: { kind: 'market_state' },
+            mint: { kind: 'account', name: 'm' },
+            tokenProgram: { kind: 'token_program', index: 1 },
+        });
+        // A two-part ata has no tokenProgram at all, exactly as before.
+        expect(Object.keys(parseAccountSource('ata:wallet,mint:1') as object)).toEqual(['kind', 'owner', 'mint']);
+        const ata = parseAccountSource('ata:wallet,input:m,account:p');
+        expect(typeof ata === 'object' && sourceAccountRefs(ata)).toEqual(['p']);
+        expect(parseAccountSource('ata:wallet,input:m,pda:strategy')).toBe(
+            '"ata:wallet,input:m,pda:strategy": pda and ata sources cannot be nested',
+        );
+        expect(parseAccountSource('ata:a,b,c,d')).toBe(
+            '"ata:a,b,c,d": expected ata:<owner>,<mint> or ata:<owner>,<mint>,<token_program>',
+        );
+        expect(parseAccountSource('account:bear-mint')).toBe('"account:bear-mint": invalid account name');
+        expect(parseAccountSource('account:')).toBe('"account:": invalid account name');
+    });
+
+    it("checks account references against the section's earlier accounts", () => {
+        const doc = {
+            schema: STRATEGY_METADATA_SCHEMA,
+            name: 'Pool',
+            init: {
+                market_state: 'pda:strategy:key:account:a',
+                args: [{ name: 'n', type: 'u64', decimals_of: 'account:nope' }],
+                accounts: [
+                    { name: 'a', source: 'account:b' },
+                    { name: 'b', source: 'account:b' },
+                    { name: 'c', source: 'ata:wallet,account:missing' },
+                    { name: 'd', source: 'fixed:11111111111111111111111111111111' },
+                    { name: 'd', source: 'wallet' },
+                    { name: 'e', source: 'token_program_of:account:d' },
+                    { name: 'constructor', source: 'account:toString' },
+                ],
+            },
+        };
+        expect(errorsOf(doc)).toEqual([
+            'init.args[0].decimals_of: "account:nope" refers to unknown account "nope"',
+            'init.market_state: "account:a": account sources can only be used in accounts and decimals_of',
+            'init.accounts[0].source: "account:b" refers to a later account: an account can only refer to accounts before it',
+            'init.accounts[1].source: "account:b": an account cannot refer to itself',
+            'init.accounts[2].source: "account:missing" refers to unknown account "missing"',
+            'init.accounts[5].source: "account:d" is ambiguous: more than one account is named "d"',
+            'init.accounts[6].source: "account:toString" refers to unknown account "toString"',
+        ]);
+    });
+
     it('agrees with the JSON Schema pattern on every sample source', () => {
         const schema = JSON.parse(
             readFileSync(new URL('../schema/strategy-metadata.v1.json', import.meta.url), 'utf8'),
@@ -208,6 +269,10 @@ describe('parseAccountSource', () => {
             expect(pattern.test(source), source).toBe(true);
         }
         expect(pattern.test('treasury')).toBe(false);
+        expect(pattern.test('account:bear_mint')).toBe(true);
+        expect(pattern.test('ata:market_state,account:bear_mint')).toBe(true);
+        expect(pattern.test('account:bear-mint')).toBe(false);
+        expect(pattern.test('ata:market_state,account:bear_mint,token_program:0')).toBe(true);
     });
 });
 

@@ -30,6 +30,7 @@ import { createMarket, type PipelineInstruction } from './instructions.js';
 import {
     hexToBytes,
     parseAccountSource,
+    sourceAccountRefs,
     sourceNeedsMarket,
     type AccountSource,
     type ArgType,
@@ -64,6 +65,11 @@ export type SourceContext = {
     /** Encoded arguments, for `arg:<name>` seeds. */
     args?: Record<string, Uint8Array>;
     /**
+     * Addresses of accounts already resolved, by name, for `account:<name>` sources.
+     * {@link resolveMetadataAccounts} fills this in as it goes.
+     */
+    accounts?: Record<string, Address>;
+    /**
      * The token program owning each mint, for `ata:` and `token_program_of:` sources whose
      * mint isn't one of the market's. Looked up with `rpc` if missing.
      */
@@ -96,6 +102,19 @@ export async function anchorDiscriminator(name: string): Promise<Uint8Array> {
 
 function fail(message: string): never {
     throw new MetadataInstructionError(message);
+}
+
+/**
+ * `record[key]` when `record` has `key` as its own property. Names come from metadata, and
+ * a name such as `constructor` or `toString` must not find `Object.prototype`'s.
+ */
+function own<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+    return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** Sets `record[key]` as an own property, even for `__proto__`. */
+function setOwn<T>(record: Record<string, T>, key: string, value: T): void {
+    Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
 function integer(value: ArgValue, name: string): bigint {
@@ -182,11 +201,11 @@ export function encodeArgs(
 ): Record<string, Uint8Array> {
     const encoded: Record<string, Uint8Array> = {};
     for (const spec of specs) {
-        const value = values[spec.name];
+        const value = own(values, spec.name);
         if (value === undefined) {
             fail(`missing argument "${spec.name}"`);
         }
-        encoded[spec.name] = encodeArg(spec.type, value, spec.name);
+        setOwn(encoded, spec.name, encodeArg(spec.type, value, spec.name));
     }
     return encoded;
 }
@@ -232,7 +251,7 @@ async function tokenProgramOf(context: SourceContext, mint: Address): Promise<Ad
     if (index >= 0 && context.market?.tokenPrograms[index]) {
         return context.market.tokenPrograms[index];
     }
-    const known = context.tokenPrograms?.[mint];
+    const known = own(context.tokenPrograms, mint);
     if (known) {
         return known;
     }
@@ -291,13 +310,20 @@ export async function resolveAccountSource(source: string | AccountSource, conte
         case 'fixed':
             return s.address;
         case 'input': {
-            const value = context.inputs?.[s.name] ?? fail(`missing input "${s.name}"`);
+            const value = own(context.inputs, s.name) ?? fail(`missing input "${s.name}"`);
             return isAddress(value) ? value : fail(`input "${s.name}" is not an address`);
         }
+        case 'account':
+            return (
+                own(context.accounts, s.name) ?? fail(`"account:${s.name}" needs an earlier account named "${s.name}"`)
+            );
         case 'ata': {
             const owner = await resolveAccountSource(s.owner, context);
             const mint = await resolveAccountSource(s.mint, context);
-            return associatedTokenAddress(owner, mint, await tokenProgramOf(context, mint));
+            const tokenProgram = s.tokenProgram
+                ? await resolveAccountSource(s.tokenProgram, context)
+                : await tokenProgramOf(context, mint);
+            return associatedTokenAddress(owner, mint, tokenProgram);
         }
         case 'token_program_of':
             return tokenProgramOf(context, await resolveAccountSource(s.mint, context));
@@ -317,7 +343,7 @@ export async function resolveAccountSource(source: string | AccountSource, conte
                         );
                         break;
                     case 'arg': {
-                        const bytes = context.args?.[seed.name] ?? fail(`seed needs argument "${seed.name}"`);
+                        const bytes = own(context.args, seed.name) ?? fail(`seed needs argument "${seed.name}"`);
                         if (bytes.length > 32) {
                             fail(`argument "${seed.name}" is longer than 32 bytes and can't be a seed`);
                         }
@@ -340,16 +366,58 @@ function role(account: MetadataAccount): AccountRole {
     return account.writable ? AccountRole.WRITABLE : AccountRole.READONLY;
 }
 
-/** Resolves an ordered account list. */
+/** A resolved account list: the metas in order, and every address by account name. */
+export type ResolvedAccountList = {
+    metas: AccountMeta[];
+    /**
+     * The list's addresses by `name`, plus any `context.accounts` passed in. Use it for
+     * `account:<name>` sources elsewhere, such as an argument's `decimals_of`.
+     */
+    addresses: Record<string, Address>;
+};
+
+/**
+ * Resolves an ordered account list. An `account:<name>` source is the address of the
+ * account with that name before it in the list; a name that more than one account in the
+ * list has can't be referred to. Names in `context.accounts` are visible from the start,
+ * and an account in the list with the same name replaces one from the point it resolves.
+ */
+export async function resolveMetadataAccountList(
+    accounts: readonly MetadataAccount[],
+    context: SourceContext,
+): Promise<ResolvedAccountList> {
+    const counts = new Map<string, number>();
+    for (const account of accounts) {
+        counts.set(account.name, (counts.get(account.name) ?? 0) + 1);
+    }
+    const addresses: Record<string, Address> = {};
+    for (const name of Object.keys(context.accounts ?? {})) {
+        setOwn(addresses, name, own(context.accounts, name)!);
+    }
+    const scoped: SourceContext = { ...context, accounts: addresses };
+    const metas: AccountMeta[] = [];
+    for (const account of accounts) {
+        const source = parsed(account.source);
+        for (const name of sourceAccountRefs(source)) {
+            if ((counts.get(name) ?? 0) > 1) {
+                fail(`"account:${name}" is ambiguous: more than one account is named "${name}"`);
+            }
+        }
+        const address = await resolveAccountSource(source, scoped);
+        // Only accounts before the next one are visible to it, so a reference never
+        // depends on itself or on a later account.
+        setOwn(addresses, account.name, address);
+        metas.push({ address, role: role(account) });
+    }
+    return { metas, addresses };
+}
+
+/** {@link resolveMetadataAccountList}'s metas. */
 export async function resolveMetadataAccounts(
     accounts: readonly MetadataAccount[],
     context: SourceContext,
 ): Promise<AccountMeta[]> {
-    const metas: AccountMeta[] = [];
-    for (const account of accounts) {
-        metas.push({ address: await resolveAccountSource(account.source, context), role: role(account) });
-    }
-    return metas;
+    return (await resolveMetadataAccountList(accounts, context)).metas;
 }
 
 /** What `create_market` needs from a strategy's `init` description. */
@@ -361,6 +429,8 @@ export type ResolvedInit = {
     market: Address;
     initData: Uint8Array;
     strategyAccounts: AccountMeta[];
+    /** The strategy accounts' addresses by name, for `account:<name>` in `decimals_of`. */
+    accountAddresses: Record<string, Address>;
 };
 
 /**
@@ -408,12 +478,14 @@ export async function resolveInit(input: {
             fail(`init account "${account.name}" refers to the market's mints before the market exists`);
         }
     }
+    const list = await resolveMetadataAccountList(input.init.accounts ?? [], context);
     return {
         marketState,
         marketStateSigns,
         market: await marketPda(input.strategyProgram, marketState),
-        initData: concat(specs.map((spec) => args[spec.name]!)),
-        strategyAccounts: await resolveMetadataAccounts(input.init.accounts ?? [], context),
+        initData: concat(specs.map((spec) => own(args, spec.name)!)),
+        strategyAccounts: list.metas,
+        accountAddresses: list.addresses,
     };
 }
 
@@ -438,7 +510,7 @@ export async function buildCreateMarketFromMetadata(
 export function buildSeedData(seed: MetadataSeed, args: Record<string, ArgValue>): Uint8Array {
     const specs = seed.args ?? [];
     const encoded = encodeArgs(specs, args);
-    return concat(specs.map((spec) => encoded[spec.name]!));
+    return concat(specs.map((spec) => own(encoded, spec.name)!));
 }
 
 /** What a seeder needs from a strategy's `seed` description. */
@@ -454,6 +526,8 @@ export type ResolvedSeed = {
      * three accounts per mint; transfer-hook accounts follow them.
      */
     accounts: AccountMeta[];
+    /** The seed accounts' addresses by name, for `account:<name>` in `decimals_of`. */
+    accountAddresses: Record<string, Address>;
 };
 
 /**
@@ -514,10 +588,12 @@ export async function resolveSeedAccounts(input: {
         }
     }
     context.marketState = marketState;
+    const list = await resolveMetadataAccountList(input.seed.accounts ?? [], context);
     return {
         marketState,
         market: await marketPda(input.strategyProgram, marketState),
-        seedData: concat(specs.map((spec) => args[spec.name]!)),
-        accounts: await resolveMetadataAccounts(input.seed.accounts ?? [], context),
+        seedData: concat(specs.map((spec) => own(args, spec.name)!)),
+        accounts: list.metas,
+        accountAddresses: list.addresses,
     };
 }

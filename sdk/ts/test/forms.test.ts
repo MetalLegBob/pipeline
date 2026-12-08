@@ -18,10 +18,12 @@ import {
     buildSeedData,
     createMarket,
     encodeArg,
+    encodeArgs,
     marketPda,
     MetadataInstructionError,
     resolveAccountSource,
     resolveInit,
+    resolveMetadataAccountList,
     resolveMetadataAccounts,
     resolveSeedAccounts,
     STRATEGY_DISCRIMINATORS,
@@ -159,6 +161,155 @@ describe('account sources', () => {
             strategyProgram,
             SYSTEM_PROGRAM_ADDRESS,
         ]);
+    });
+
+    it('resolves account references to earlier accounts', async () => {
+        const accounts: MetadataAccount[] = [
+            { name: 'bear_mint', source: 'pda:strategy:str:bear,key:market_state', writable: true },
+            { name: 'bear_vault', source: 'ata:market_state,account:bear_mint', writable: true },
+            { name: 'bear_program', source: 'token_program_of:account:bear_mint' },
+            { name: 'receipt', source: 'pda:strategy:key:account:bear_vault' },
+            { name: 'again', source: 'account:bear_vault' },
+        ];
+        const marketState = key(8);
+        const [bearMint] = await getProgramDerivedAddress({
+            programAddress: strategyProgram,
+            seeds: [new TextEncoder().encode('bear'), bytes(marketState)],
+        });
+        const bearVault = await associatedTokenAddress(marketState, bearMint, TOKEN_2022_PROGRAM_ADDRESS);
+        const [receipt] = await getProgramDerivedAddress({
+            programAddress: strategyProgram,
+            seeds: [bytes(bearVault)],
+        });
+        const metas = await resolveMetadataAccounts(accounts, {
+            strategyProgram,
+            marketState,
+            tokenPrograms: { [bearMint]: TOKEN_2022_PROGRAM_ADDRESS },
+        });
+        expect(metas.map((meta) => meta.address)).toEqual([
+            bearMint,
+            bearVault,
+            TOKEN_2022_PROGRAM_ADDRESS,
+            receipt,
+            bearVault,
+        ]);
+    });
+
+    it('takes a three-part ata’s token program from its source, without looking the mint up', async () => {
+        const marketState = key(8);
+        const [mint] = await getProgramDerivedAddress({
+            programAddress: strategyProgram,
+            seeds: [new TextEncoder().encode('bear'), bytes(marketState)],
+        });
+        const accounts: MetadataAccount[] = [
+            { name: 'program', source: `fixed:${TOKEN_2022_PROGRAM_ADDRESS}` },
+            { name: 'mint', source: 'pda:strategy:str:bear,key:market_state' },
+            { name: 'vault', source: 'ata:market_state,account:mint,account:program' },
+            // The given program wins even over one passed in for the mint.
+            { name: 'classic', source: `ata:market_state,account:mint,fixed:${TOKEN_PROGRAM_ADDRESS}` },
+        ];
+        // No tokenPrograms and no rpc: a lookup would fail.
+        const metas = await resolveMetadataAccounts(accounts, { strategyProgram, marketState });
+        expect(metas.map((meta) => meta.address)).toEqual([
+            TOKEN_2022_PROGRAM_ADDRESS,
+            mint,
+            await associatedTokenAddress(marketState, mint, TOKEN_2022_PROGRAM_ADDRESS),
+            await associatedTokenAddress(marketState, mint, TOKEN_PROGRAM_ADDRESS),
+        ]);
+        const both = await resolveMetadataAccounts(accounts.slice(0, 4), {
+            strategyProgram,
+            marketState,
+            tokenPrograms: { [mint]: TOKEN_2022_PROGRAM_ADDRESS },
+        });
+        expect(both[3]!.address).toBe(await associatedTokenAddress(marketState, mint, TOKEN_PROGRAM_ADDRESS));
+        // A two-part ata still needs the mint's program.
+        await expect(
+            resolveMetadataAccounts(
+                accounts.slice(0, 2).concat({ name: 'v', source: 'ata:market_state,account:mint' }),
+                {
+                    strategyProgram,
+                    marketState,
+                },
+            ),
+        ).rejects.toThrow('pass tokenPrograms or rpc');
+    });
+
+    it('gives every address by name, starting from the caller’s accounts', async () => {
+        const marketState = key(8);
+        const accounts: MetadataAccount[] = [
+            { name: 'first', source: 'account:given' },
+            { name: 'given', source: 'market' },
+            { name: 'after', source: 'account:given' },
+        ];
+        const list = await resolveMetadataAccountList(accounts, {
+            strategyProgram,
+            marketState,
+            accounts: { given: key(5) },
+        });
+        const market = await marketPda(strategyProgram, marketState);
+        // `given` is the caller's until the list's own `given` resolves.
+        expect(list.metas.map((meta) => meta.address)).toEqual([key(5), market, market]);
+        expect(list.addresses).toEqual({ given: market, first: key(5), after: market });
+        // The caller's map is left as it was.
+        const callers = { given: key(5) };
+        await resolveMetadataAccounts(accounts, { strategyProgram, marketState, accounts: callers });
+        expect(callers).toEqual({ given: key(5) });
+    });
+
+    it('refuses later, unknown and ambiguous account references', async () => {
+        const context = { strategyProgram, marketState: key(8) };
+        const resolve = (accounts: MetadataAccount[]) => resolveMetadataAccounts(accounts, context);
+        await expect(
+            resolve([
+                { name: 'a', source: 'account:b' },
+                { name: 'b', source: 'market_state' },
+            ]),
+        ).rejects.toThrow('"account:b" needs an earlier account named "b"');
+        await expect(resolve([{ name: 'a', source: 'ata:market_state,account:a' }])).rejects.toThrow(
+            '"account:a" needs an earlier account named "a"',
+        );
+        await expect(resolve([{ name: 'a', source: 'account:constructor' }])).rejects.toThrow(
+            '"account:constructor" needs an earlier account named "constructor"',
+        );
+        await expect(
+            resolve([
+                { name: 'a', source: 'market_state' },
+                { name: 'a', source: 'market' },
+                { name: 'c', source: 'account:a' },
+            ]),
+        ).rejects.toThrow('"account:a" is ambiguous: more than one account is named "a"');
+        // Outside an account list there are no earlier accounts.
+        await expect(resolveAccountSource('account:a', context)).rejects.toThrow('needs an earlier account');
+    });
+
+    it('finds only values that were passed, never Object.prototype’s', async () => {
+        const context = { strategyProgram, inputs: {}, args: {}, tokenPrograms: {} };
+        await expect(resolveAccountSource('input:toString', context)).rejects.toThrow('missing input "toString"');
+        await expect(resolveAccountSource('input:constructor', context)).rejects.toThrow('missing input "constructor"');
+        await expect(resolveAccountSource('pda:strategy:arg:constructor', context)).rejects.toThrow(
+            'seed needs argument "constructor"',
+        );
+        await expect(resolveAccountSource('pda:strategy:arg:__proto__', context)).rejects.toThrow(
+            'seed needs argument "__proto__"',
+        );
+        expect(() => encodeArgs([{ name: 'constructor', type: 'u8' }], {})).toThrow('missing argument "constructor"');
+        expect(() => encodeArgs([{ name: 'valueOf', type: 'u8' }], {})).toThrow('missing argument "valueOf"');
+        // Such names still work when they are passed.
+        const encoded = encodeArgs(
+            [
+                { name: '__proto__', type: 'u8' },
+                { name: 'constructor', type: 'u16' },
+            ],
+            JSON.parse('{"__proto__": 7, "constructor": 258}'),
+        );
+        expect(Object.keys(encoded)).toEqual(['__proto__', 'constructor']);
+        expect(hex(encoded['__proto__']!)).toBe('07');
+        expect(hex(encoded['constructor']!)).toBe('0201');
+        const [pda] = await getProgramDerivedAddress({ programAddress: strategyProgram, seeds: [new Uint8Array([7])] });
+        expect(await resolveAccountSource('pda:strategy:arg:__proto__', { strategyProgram, args: encoded })).toBe(pda);
+        await expect(
+            resolveAccountSource('input:toString', { strategyProgram, inputs: { toString: key(4) } }),
+        ).resolves.toBe(key(4));
     });
 
     it('looks up an unknown mint’s token program over RPC', async () => {

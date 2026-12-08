@@ -2733,7 +2733,7 @@
         }
       },
       "errors": [
-        "seed.accounts[0].source: \"ata:wallet\": expected ata:<owner>,<mint>"
+        "seed.accounts[0].source: \"ata:wallet\": expected ata:<owner>,<mint> or ata:<owner>,<mint>,<token_program>"
       ],
       "name": "bad-ata",
       "ok": false,
@@ -5040,6 +5040,2893 @@
       "name": "seed-not-object",
       "ok": false,
       "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [],
+      "name": "account-ref-pda-mint-ata",
+      "ok": true,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            },
+            {
+              "name": "vault_a_again",
+              "source": "pda:strategy:key:account:vault_a,key:account:mint_b"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,mint:1",
+              "writable": true
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Opens a pool funded by a seeder, such as a launchpad graduating a token. The pool has no LP shares, so seeded liquidity stays in it.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:seeded,key:seeder,key:mint:0,key:mint:1,arg:fee_bps"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [],
+      "name": "account-ref-in-init",
+      "ok": true,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[0].source: \"account:bull_mint\" refers to a later account: an account can only refer to accounts before it"
+      ],
+      "name": "account-ref-forward",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_vault",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[2].source: \"account:bear_vault\": an account cannot refer to itself"
+      ],
+      "name": "account-ref-self",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[4].source: \"account:bear\" refers to unknown account \"bear\""
+      ],
+      "name": "account-ref-unknown",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "bear_vault",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[5].source: \"account:bear_vault\" is ambiguous: more than one account is named \"bear_vault\""
+      ],
+      "name": "account-ref-duplicate-name",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_a",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,mint:1",
+              "writable": true
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Opens a pool funded by a seeder, such as a launchpad graduating a token. The pool has no LP shares, so seeded liquidity stays in it.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:seeded,key:seeder,key:mint:0,key:mint:1,arg:fee_bps"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [],
+      "name": "duplicate-account-names-unreferenced",
+      "ok": true,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:key:account:bear_mint"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.market_state: \"account:bear_mint\": account sources can only be used in accounts and decimals_of"
+      ],
+      "name": "account-ref-in-market-state",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:mint_c",
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,mint:1",
+              "writable": true
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Opens a pool funded by a seeder, such as a launchpad graduating a token. The pool has no LP shares, so seeded liquidity stays in it.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:seeded,key:seeder,key:mint:0,key:mint:1,arg:fee_bps"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "init.args[0].decimals_of: \"account:mint_c\" refers to unknown account \"mint_c\""
+      ],
+      "name": "account-ref-unknown-decimals",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear-mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[2].source: \"ata:market_state,account:bear-mint\": \"account:bear-mint\": invalid account name"
+      ],
+      "name": "account-ref-bad-name",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_token_program",
+              "source": "fixed:TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+            },
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint,account:bear_token_program",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint,token_program:0",
+              "writable": true
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [],
+      "name": "ata-with-token-program",
+      "ok": true,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a,fixed:TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,mint:1",
+              "writable": true
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Opens a pool funded by a seeder, such as a launchpad graduating a token. The pool has no LP shares, so seeded liquidity stays in it.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:seeded,key:seeder,key:mint:0,key:mint:1,arg:fee_bps"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [],
+      "name": "ata-with-fixed-token-program-in-init",
+      "ok": true,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a,token_program:0",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,mint:1",
+              "writable": true
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Opens a pool funded by a seeder, such as a launchpad graduating a token. The pool has no LP shares, so seeded liquidity stays in it.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:seeded,key:seeder,key:mint:0,key:mint:1,arg:fee_bps"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "init.accounts[2].source: \"ata:market_state,input:mint_a,token_program:0\" refers to the market's mints, which don't exist before the market is created"
+      ],
+      "name": "ata-token-program-needs-market-in-init",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint,token_program:0,mint:0",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[2].source: \"ata:market_state,account:bear_mint,token_program:0,mint:0\": expected ata:<owner>,<mint> or ata:<owner>,<mint>,<token_program>"
+      ],
+      "name": "ata-four-parts",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint,pda:strategy",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[2].source: \"ata:market_state,account:bear_mint,pda:strategy\": pda and ata sources cannot be nested"
+      ],
+      "name": "ata-nested-pda-token-program",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint,account:bear_token_program",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "seed.accounts[2].source: \"account:bear_token_program\" refers to a later account: an account can only refer to accounts before it"
+      ],
+      "name": "ata-token-program-forward-ref",
+      "ok": false,
+      "warnings": []
+    },
+    {
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            },
+            {
+              "name": "x",
+              "source": "account:bear_mint"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "errors": [
+        "init.accounts[9].source: \"account:bear_mint\" refers to unknown account \"bear_mint\""
+      ],
+      "name": "account-ref-other-section",
+      "ok": false,
+      "warnings": []
+    }
+  ],
+  "metadata_resolution": [
+    {
+      "args": {
+        "amount": "5"
+      },
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_token_program",
+              "source": "fixed:TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+            },
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint,account:bear_token_program",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint,token_program:0",
+              "writable": true
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "expected": {
+        "accounts": [
+          "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+          "32E2zcFPVMvSoa7vCLKfnmfeXF4EX3EpJqgSaNDFAHf7",
+          "AHqEfuVoaTWmCbBjv7PUnKwaTU4pvirLKD7RYATo3krd",
+          "5ctoSjyXF2BrzYgC979jqLWSEnxH5qhrueUwCqAF9ciH",
+          "DhXHzBXTQKv2TUU4ptunsexwGTVnxUNXVDc6117R7m9G",
+          "G8SGyNj2QjAfBGPACVVFPS7VNUb4qP4pZGRS6nyCGzdC",
+          "E1aCB9idyPPVP53Svpo84Cf1vnbuQZDhHcU8WRhToBAY"
+        ],
+        "market_state": "BUqVWRVoY85TjFaRSetmizsoZjUeNedXp5ngB67gc3gZ"
+      },
+      "mints": [
+        "swqrv48gsrwpBFbftEwnP2vB4jckpvfGJfXkwaniLCC",
+        "ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu"
+      ],
+      "name": "pda-mint-ata-explicit-program",
+      "other_token_programs": {},
+      "seeder": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
+      "strategy_program": "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx",
+      "token_programs": [
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      ]
+    },
+    {
+      "args": {
+        "amount": "5"
+      },
+      "document": {
+        "category": "amm",
+        "conformance": {
+          "report": "https://example.com/report.json",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "description": "x*y=k pool with a configurable fee.",
+        "image": "https://example.com/logo.png",
+        "init": {
+          "accounts": [
+            {
+              "name": "mint_a",
+              "source": "input:mint_a"
+            },
+            {
+              "name": "mint_b",
+              "source": "input:mint_b"
+            },
+            {
+              "name": "vault_a",
+              "source": "ata:market_state,input:mint_a",
+              "writable": true
+            },
+            {
+              "name": "vault_b",
+              "source": "ata:market_state,input:mint_b",
+              "writable": true
+            },
+            {
+              "name": "token_program_a",
+              "source": "token_program_of:input:mint_a"
+            },
+            {
+              "name": "token_program_b",
+              "source": "token_program_of:input:mint_b"
+            },
+            {
+              "name": "associated_token_program",
+              "source": "associated_token_program"
+            },
+            {
+              "name": "fixed",
+              "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            },
+            {
+              "name": "pda",
+              "source": "pda:11111111111111111111111111111111:hex:00ff,str:a"
+            }
+          ],
+          "args": [
+            {
+              "label": "Pool fee (basis points)",
+              "name": "fee_bps",
+              "type": "u16"
+            }
+          ],
+          "description": "Creates a pool for two mints.",
+          "idl_type": "InitParams",
+          "market_state": "pda:strategy:str:pool,key:input:mint_a,key:input:mint_b,arg:fee_bps"
+        },
+        "links": {
+          "discord": "https://discord.gg/example",
+          "docs": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs.html",
+          "farcaster": "https://farcaster.xyz/example",
+          "github": "https://github.com/example",
+          "idl": "ar://abc123/idl.json",
+          "source": "https://github.com/example/cp",
+          "telegram": "https://t.me/example",
+          "twitter": "https://x.com/example",
+          "website": "https://example.com"
+        },
+        "name": "Constant product",
+        "schema": "pipeline-strategy-metadata/1",
+        "security": {
+          "audits": [
+            {
+              "by": "Example Audits",
+              "date": "2026-10-01",
+              "url": "https://example.com/audit.pdf"
+            }
+          ],
+          "contact": "security@example.com",
+          "policy": "https://example.com/security"
+        },
+        "seed": {
+          "accounts": [
+            {
+              "name": "bear_mint",
+              "source": "pda:strategy:str:bear,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bull_mint",
+              "source": "pda:strategy:str:bull,key:market_state",
+              "writable": true
+            },
+            {
+              "name": "bear_vault",
+              "source": "ata:market_state,account:bear_mint",
+              "writable": true
+            },
+            {
+              "name": "bull_vault",
+              "source": "ata:market_state,account:bull_mint",
+              "writable": true
+            },
+            {
+              "name": "bear_token_program",
+              "source": "token_program_of:account:bear_mint"
+            },
+            {
+              "name": "receipt",
+              "source": "pda:strategy:key:account:bear_vault,key:account:bull_mint"
+            },
+            {
+              "name": "quote_vault",
+              "source": "ata:market_state,mint:0",
+              "writable": true
+            }
+          ],
+          "args": [
+            {
+              "decimals_of": "account:bear_mint",
+              "name": "amount",
+              "type": "u64"
+            }
+          ],
+          "market_state": "pda:strategy:str:counterflow,key:seeder,key:mint:0"
+        },
+        "source": {
+          "commit": "dac82fef2b88",
+          "path": "programs/cp",
+          "repository": "https://github.com/example/cp"
+        },
+        "tags": [
+          "cpmm",
+          "fees"
+        ],
+        "x_custom": {
+          "anything": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "expected": {
+        "accounts": [
+          "32E2zcFPVMvSoa7vCLKfnmfeXF4EX3EpJqgSaNDFAHf7",
+          "AHqEfuVoaTWmCbBjv7PUnKwaTU4pvirLKD7RYATo3krd",
+          "5ctoSjyXF2BrzYgC979jqLWSEnxH5qhrueUwCqAF9ciH",
+          "DhXHzBXTQKv2TUU4ptunsexwGTVnxUNXVDc6117R7m9G",
+          "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+          "G8SGyNj2QjAfBGPACVVFPS7VNUb4qP4pZGRS6nyCGzdC",
+          "E1aCB9idyPPVP53Svpo84Cf1vnbuQZDhHcU8WRhToBAY"
+        ],
+        "market_state": "BUqVWRVoY85TjFaRSetmizsoZjUeNedXp5ngB67gc3gZ"
+      },
+      "mints": [
+        "swqrv48gsrwpBFbftEwnP2vB4jckpvfGJfXkwaniLCC",
+        "ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu"
+      ],
+      "name": "pda-mint-ata",
+      "other_token_programs": {
+        "32E2zcFPVMvSoa7vCLKfnmfeXF4EX3EpJqgSaNDFAHf7": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+        "AHqEfuVoaTWmCbBjv7PUnKwaTU4pvirLKD7RYATo3krd": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      },
+      "seeder": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
+      "strategy_program": "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx",
+      "token_programs": [
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      ]
     }
   ],
   "mints": [
