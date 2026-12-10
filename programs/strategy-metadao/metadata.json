@@ -1,0 +1,40 @@
+{
+    "schema": "pipeline-strategy-metadata/1",
+    "name": "MetaDAO decision markets",
+    "description": "Trades MetaDAO futarchy v0.6 markets through Pipeline. A spot market trades a DAO's token against its quote token in the DAO's spot pool. A pass or fail market trades a live proposal's conditional tokens: their prices are the market's forecast of the token if the proposal passes or fails, and the proposal passes when the pass TWAP beats the fail TWAP by its threshold. The strategy holds no liquidity; every trade executes in futarchy's own pools.",
+    "category": "amm",
+    "tags": ["futarchy", "metadao", "decision-markets", "conditional-tokens"],
+    "links": {
+        "website": "https://metadao.fi",
+        "source": "https://github.com/MetalLegBob/pipeline/tree/main/programs/strategy-metadao",
+        "docs": "https://github.com/MetalLegBob/pipeline/blob/main/docs/METADAO.md"
+    },
+    "source": {
+        "repository": "https://github.com/MetalLegBob/pipeline",
+        "path": "programs/strategy-metadao"
+    },
+    "init": {
+        "description": "Opens the Pipeline market for a DAO's spot pool (kind 0, source = the DAO), or for a live proposal's pass (kind 1) or fail (kind 2) pool (source = the proposal). Base and quote are the DAO's tokens for spot, and the proposal's pass or fail tokens otherwise. There is one market per source and kind.",
+        "idl_type": "InitParams",
+        "market_state": "pda:strategy:str:market,key:input:source,arg:kind",
+        "args": [{ "name": "kind", "type": "u8", "label": "Market (0 spot, 1 pass, 2 fail)" }],
+        "accounts": [
+            { "name": "source", "source": "input:source" },
+            { "name": "dao", "source": "input:dao" },
+            { "name": "base_mint", "source": "input:base_mint" },
+            { "name": "quote_mint", "source": "input:quote_mint" },
+            {
+                "name": "vault_base",
+                "source": "ata:market_state,input:base_mint,fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                "writable": true
+            },
+            {
+                "name": "vault_quote",
+                "source": "ata:market_state,input:quote_mint,fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                "writable": true
+            },
+            { "name": "token_program", "source": "fixed:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" },
+            { "name": "associated_token_program", "source": "associated_token_program" }
+        ]
+    }
+}

@@ -15,3 +15,5 @@ cp-strategy.json
 id.json
 PiPE*.json
 **/keys/
+# MetaDAO program binaries the strategy-metadao tests run against (see the README there).
+!crates/pipeline-tests/fixtures/metadao/*.so
