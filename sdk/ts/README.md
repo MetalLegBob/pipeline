@@ -276,6 +276,20 @@ liquidity, claims and so on) are not described in metadata or built here; users 
 them through the strategy's own front-end. A document that still has an `actions`
 section is valid, with a warning, and the section is ignored.
 
+### MetaDAO decision markets
+
+`@pipeline-sol/sdk/metadao` works with the MetaDAO strategy (`programs/strategy-metadao`),
+which trades MetaDAO futarchy markets through the router: a DAO's token, and the pass and
+fail markets of its live proposals. It reads futarchy DAOs and proposals
+(`decodeFutarchyDao`, `decodeFutarchyProposal`, `fetchLiveProposals`), summarises a
+proposal's markets (`decisionMarketSnapshot`), creates the Pipeline markets
+(`createMetadaoMarketInstructions`), lists their swap accounts and lookup table without a
+simulation (`metadaoSwapAccounts`, `metadaoLookupTableAddresses`), and builds MetaDAO's
+conditional vault instructions that move a trader into and out of a decision
+(`splitConditionalTokens`, `mergeConditionalTokens`, `redeemConditionalTokens`). Those are
+MetaDAO's instructions, not the strategy's, and the only ones outside Pipeline this SDK
+builds. See [`docs/METADAO.md`](../../docs/METADAO.md).
+
 ## Contents
 
 | Module         | What it provides                                                                                                                                                                                                                                                                                          |
@@ -291,4 +305,5 @@ section is valid, with a warning, and the section is ignored.
 | `listing`      | `registerAndListMarketInstructions`, `createAndListMarketInstructions` (record a market, then `init_fee_account` per mint)                                                                                                                                                                                |
 | `metadata`     | Strategy metadata v1 (`schema/strategy-metadata.v1.json`): `parseStrategyMetadata`, `fetchStrategyMetadata` (https, ipfs, ar; size limit and timeout), `parseAccountSource`                                                                                                                               |
 | `forms`        | `resolveInit`, `buildCreateMarketFromMetadata`, `buildSeedData`, `resolveSeedAccounts`, `encodeArg`: instructions from metadata `init` and `seed`                                                                                                                                                         |
+| `metadao`      | `@pipeline-sol/sdk/metadao`: MetaDAO futarchy accounts, decision-market snapshots, MetaDAO strategy markets and conditional vault instructions                                                                                                                                                            |
 | `inspect`      | `inspectProgram`, `fetchVerifiedBuild`, `inspectMint`, `inspectStrategy`, `inspectMarket`, `FLAG_DESCRIPTIONS`, `filterMarkets`: trust facts and filter flags, no judgements                                                                                                                              |
