@@ -25,6 +25,10 @@
         ".": {
             "types": "./dist/index.d.ts",
             "import": "./dist/index.js"
+        },
+        "./metadao": {
+            "types": "./dist/metadao.d.ts",
+            "import": "./dist/metadao.js"
         }
     },
     "files": [
