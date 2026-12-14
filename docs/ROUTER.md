@@ -69,7 +69,10 @@ metadata and SDK don't describe or build them.
 
 An optional sixth instruction, `pipeline_seed_liquidity`, lets another program create and
 fund a market on a strategy in one call (for example, a launchpad graduating a token).
-See [`STRATEGY-GUIDE.md`](STRATEGY-GUIDE.md) section 9.
+Its read-only companion, `pipeline_check_seed`, answers in advance whether a seed would be
+accepted; a launchpad calls it when a token launches, so a launch its target would refuse
+fails at once. Strategies that accept graduations implement both. See
+[`STRATEGY-GUIDE.md`](STRATEGY-GUIDE.md) section 9. Neither is called by the router.
 
 ## Router instructions
 

@@ -102,6 +102,33 @@ impl Env {
         self.svm.send_transaction(tx)
     }
 
+    /// Sends a transaction paid for by `payer` (not the admin), with extra signers, as a
+    /// launch UI would send a creator's launch.
+    pub fn send_paid_by(
+        &mut self,
+        payer: &Keypair,
+        instructions: &[Instruction],
+        signers: &[&Keypair],
+    ) -> TxResult {
+        self.svm.expire_blockhash();
+        let mut all: Vec<&Keypair> = vec![payer];
+        all.extend_from_slice(signers);
+        let tx = Transaction::new_signed_with_payer(
+            instructions,
+            Some(&payer.pubkey()),
+            &all,
+            self.svm.latest_blockhash(),
+        );
+        let size = bincode::serialize(&tx)
+            .map(|b| b.len())
+            .unwrap_or(usize::MAX);
+        assert!(
+            size <= MAX_TRANSACTION_SIZE,
+            "transaction is {size} bytes, over Solana's {MAX_TRANSACTION_SIZE}-byte limit"
+        );
+        self.svm.send_transaction(tx)
+    }
+
     /// Deploys a strategy program with `owner` as its upgrade authority.
     pub fn deploy_strategy(&mut self, program_id: &Pubkey, so_name: &str, owner: &Pubkey) {
         self.svm
@@ -163,6 +190,27 @@ impl Env {
         transfer_fee: Option<(u16, u64)>,
         transfer_hook: Option<Pubkey>,
     ) -> Pubkey {
+        let admin = self.admin.pubkey();
+        self.create_mint_with_extension_authority(
+            token_program,
+            decimals,
+            transfer_fee,
+            transfer_hook,
+            Some(admin),
+        )
+    }
+
+    /// [`Env::create_mint`] whose transfer-fee (configuration and withdrawal) and
+    /// transfer-hook authorities are `extension_authority`; the mint authority is still the
+    /// admin.
+    pub fn create_mint_with_extension_authority(
+        &mut self,
+        token_program: &Pubkey,
+        decimals: u8,
+        transfer_fee: Option<(u16, u64)>,
+        transfer_hook: Option<Pubkey>,
+        extension_authority: Option<Pubkey>,
+    ) -> Pubkey {
         use spl_token_2022_interface::extension::ExtensionType;
         let mint = Keypair::new();
         let mut extensions = vec![];
@@ -194,8 +242,8 @@ impl Env {
                 spl_token_2022_interface::extension::transfer_fee::instruction::initialize_transfer_fee_config(
                     token_program,
                     &mint.pubkey(),
-                    Some(&authority),
-                    Some(&authority),
+                    extension_authority.as_ref(),
+                    extension_authority.as_ref(),
                     bps,
                     max,
                 )
@@ -207,7 +255,7 @@ impl Env {
                 spl_token_2022_interface::extension::transfer_hook::instruction::initialize(
                     token_program,
                     &mint.pubkey(),
-                    Some(authority),
+                    extension_authority,
                     Some(hook),
                 )
                 .unwrap(),
@@ -234,6 +282,73 @@ impl Env {
         });
         self.send(&ixs, &[&mint]).expect("create mint");
         mint.pubkey()
+    }
+
+    /// A mint an existing-mint launch accepts: optionally a Token-2022 transfer fee and/or
+    /// transfer hook, both with no authority, then `supply` minted to `holder`'s associated
+    /// token account and the mint authority removed (there is no freeze authority).
+    /// Returns the mint and the holder's account.
+    pub fn create_fixed_supply_mint(
+        &mut self,
+        token_program: &Pubkey,
+        decimals: u8,
+        transfer_fee: Option<(u16, u64)>,
+        transfer_hook: Option<Pubkey>,
+        holder: &Pubkey,
+        supply: u64,
+    ) -> (Pubkey, Pubkey) {
+        let mint = self.create_mint_with_extension_authority(
+            token_program,
+            decimals,
+            transfer_fee,
+            transfer_hook,
+            None,
+        );
+        let account = self.create_ata(holder, &mint, token_program);
+        self.mint_to(&mint, token_program, &account, supply);
+        self.remove_mint_authority(&mint, token_program);
+        (mint, account)
+    }
+
+    /// Removes the admin's mint authority over `mint`, fixing its supply.
+    pub fn remove_mint_authority(&mut self, mint: &Pubkey, token_program: &Pubkey) {
+        let admin = self.admin.pubkey();
+        let ix = if *token_program == client::TOKEN_PROGRAM_ID {
+            spl_token_interface::instruction::set_authority(
+                token_program,
+                mint,
+                None,
+                spl_token_interface::instruction::AuthorityType::MintTokens,
+                &admin,
+                &[],
+            )
+            .unwrap()
+        } else {
+            spl_token_2022_interface::instruction::set_authority(
+                token_program,
+                mint,
+                None,
+                spl_token_2022_interface::instruction::AuthorityType::MintTokens,
+                &admin,
+                &[],
+            )
+            .unwrap()
+        };
+        self.send(&[ix], &[]).expect("remove the mint authority");
+    }
+
+    /// Moves the transfer fees withheld in Token-2022 `accounts` of `mint` into the mint
+    /// (anyone may), where an existing-mint launch counts them as held by nobody.
+    pub fn harvest_to_mint(&mut self, mint: &Pubkey, accounts: &[Pubkey]) {
+        let ix =
+            spl_token_2022_interface::extension::transfer_fee::instruction::harvest_withheld_tokens_to_mint(
+                &client::TOKEN_2022_PROGRAM_ID,
+                mint,
+                &accounts.iter().collect::<Vec<_>>(),
+            )
+            .unwrap();
+        self.send(&[ix], &[])
+            .expect("harvest withheld fees to the mint");
     }
 
     /// Creates (idempotently) `owner`'s associated token account.
@@ -301,6 +416,17 @@ impl Env {
         self.mint_to(mint, token_program, &account, amount);
         (trader, account)
     }
+}
+
+/// The one amount that lands exactly `net` through an uncapped Token-2022 transfer fee of
+/// `bps` (the fee is rounded up), for tests that need an account to end with an exact
+/// balance.
+pub fn gross_for_net(net: u64, bps: u16) -> u64 {
+    let bps = bps as u128;
+    let gross = (net as u128 * 10_000).div_ceil(10_000 - bps);
+    let fee = (gross * bps).div_ceil(10_000);
+    assert_eq!(gross - fee, net as u128, "no amount lands exactly {net}");
+    u64::try_from(gross).expect("fits")
 }
 
 /// Adds the wrapped-SOL mint as it exists on every cluster: SPL Token, 9 decimals, no

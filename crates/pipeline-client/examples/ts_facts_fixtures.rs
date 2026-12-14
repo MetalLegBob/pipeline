@@ -1106,6 +1106,56 @@ fn metadata_cases() -> Vec<(&'static str, Value, bool)> {
             false,
         ),
         (
+            "account-reference",
+            with(
+                full(),
+                &["seed", "accounts"],
+                json!([
+                    { "name": "bear_mint", "source": "pda:strategy:str:bear,key:market_state", "writable": true },
+                    { "name": "bear_vault", "source": "ata:market_state,account:bear_mint,fixed:TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", "writable": true },
+                    { "name": "bear_seed", "source": "pda:strategy:key:account:bear_mint" },
+                ]),
+            ),
+            true,
+        ),
+        (
+            "account-reference-later",
+            with(
+                full(),
+                &["seed", "accounts", "0", "source"],
+                json!("account:vault_b"),
+            ),
+            false,
+        ),
+        (
+            "account-reference-repeated",
+            with(
+                with(full(), &["seed", "accounts", "1", "name"], json!("vault_a")),
+                &["seed", "accounts", "2", "source"],
+                json!("token_program_of:account:vault_a"),
+            ),
+            false,
+        ),
+        (
+            // `decimals_of` may name any of the section's accounts.
+            "account-reference-in-decimals-of",
+            with(
+                full(),
+                &["init", "args", "0", "decimals_of"],
+                json!("account:mint_a"),
+            ),
+            true,
+        ),
+        (
+            "ata-four-parts",
+            with(
+                full(),
+                &["seed", "accounts", "0", "source"],
+                json!("ata:market_state,mint:0,token_program:0,mint:1"),
+            ),
+            false,
+        ),
+        (
             "bad-index",
             with(
                 full(),

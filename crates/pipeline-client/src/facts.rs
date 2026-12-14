@@ -94,11 +94,11 @@ pub const FLAGS: &[(&str, &str)] = &[
     ),
     (
         "transfer-hook",
-        "A mint has a transfer hook program set: every transfer calls it.",
+        "A mint has a transfer hook program set: every transfer calls it, and it can refuse transfers, so holders may be unable to sell.",
     ),
     (
         "transfer-hook-authority",
-        "A mint's transfer hook has an authority, which can set or change the hook program.",
+        "A mint's transfer hook has an authority, which can set or change the hook program at any time, including to one that blocks sales.",
     ),
     (
         "transfer-fee",

@@ -479,35 +479,9 @@ export async function createMarketLookupTable(input: {
     recentSlot: bigint;
 }): Promise<{ table: Address; transactions: PipelineInstruction[][] }> {
     const [table, bump] = await lookupTableAddress(input.payer, input.recentSlot);
-    const tableAccounts = (extend: boolean): AccountMeta[] =>
-        extend
-            ? [
-                  writable(table),
-                  readonlySigner(input.payer),
-                  writableSigner(input.payer),
-                  readonly(SYSTEM_PROGRAM_ADDRESS),
-              ]
-            : [writable(table), readonlySigner(input.payer)];
-    const u32 = (n: number) => new Uint8Array([n, 0, 0, 0]);
-    const create: PipelineInstruction = {
-        programAddress: ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS,
-        accounts: tableAccounts(true),
-        data: concat([u32(0), getU64Codec().encode(input.recentSlot), new Uint8Array([bump])]),
-    };
-    const extend: PipelineInstruction = {
-        programAddress: ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS,
-        accounts: tableAccounts(true),
-        data: concat([
-            u32(2),
-            getU64Codec().encode(BigInt(input.addresses.length)),
-            ...input.addresses.map((a) => getAddressEncoder().encode(a)),
-        ]),
-    };
-    const freeze: PipelineInstruction = {
-        programAddress: ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS,
-        accounts: tableAccounts(false),
-        data: u32(1),
-    };
+    const create = createLookupTableInstruction(input.payer, table, bump, input.recentSlot);
+    const extend = extendLookupTableInstruction(input.payer, table, input.addresses);
+    const freeze = freezeLookupTableInstruction(input.payer, table);
     const record = await recordLookupTable({ payer: input.payer, market: input.market, table, mints: input.mints });
     const transactions =
         input.addresses.length <= LOOKUP_TABLE_ONE_TRANSACTION_ADDRESSES
@@ -517,6 +491,86 @@ export async function createMarketLookupTable(input: {
                   [freeze, record],
               ];
     return { table, transactions };
+}
+
+/**
+ * The most addresses {@link lookupTableTransactions} adds to a table per legacy
+ * transaction. With the table's creation in the same transaction it is still under 1,232
+ * bytes.
+ */
+export const LOOKUP_TABLE_ADDRESSES_PER_TRANSACTION = 27;
+
+/**
+ * A lookup table holding `addresses`, created, filled and frozen: the table's address and
+ * the transactions to send in order, each a list of instructions that fits in one legacy
+ * transaction. `payer` pays the rent and is the table's authority until it is frozen;
+ * `recentSlot` is a slot from the last 150 or so and picks the table's address. A table can
+ * be used from the slot after the one its last addresses were added in. A frozen table
+ * can't be closed, so its rent stays with it; that suits a market's own table, which
+ * `record_lookup_table` requires to be frozen.
+ */
+export async function lookupTableTransactions(input: {
+    payer: Address;
+    addresses: readonly Address[];
+    recentSlot: bigint;
+}): Promise<{ table: Address; transactions: PipelineInstruction[][] }> {
+    if (input.addresses.length === 0 || input.addresses.length > 256) {
+        throw new RangeError(`a lookup table holds 1 to 256 addresses, got ${input.addresses.length}`);
+    }
+    const [table, bump] = await lookupTableAddress(input.payer, input.recentSlot);
+    const transactions: PipelineInstruction[][] = [];
+    for (let i = 0; i < input.addresses.length; i += LOOKUP_TABLE_ADDRESSES_PER_TRANSACTION) {
+        const chunk = input.addresses.slice(i, i + LOOKUP_TABLE_ADDRESSES_PER_TRANSACTION);
+        transactions.push([extendLookupTableInstruction(input.payer, table, chunk)]);
+    }
+    transactions[0]!.unshift(createLookupTableInstruction(input.payer, table, bump, input.recentSlot));
+    transactions[transactions.length - 1]!.push(freezeLookupTableInstruction(input.payer, table));
+    return { table, transactions };
+}
+
+const u32 = (n: number) => new Uint8Array([n, 0, 0, 0]);
+
+function lookupTableAccounts(payer: Address, table: Address, paying: boolean): AccountMeta[] {
+    return paying
+        ? [writable(table), readonlySigner(payer), writableSigner(payer), readonly(SYSTEM_PROGRAM_ADDRESS)]
+        : [writable(table), readonlySigner(payer)];
+}
+
+function createLookupTableInstruction(
+    payer: Address,
+    table: Address,
+    bump: number,
+    recentSlot: bigint,
+): PipelineInstruction {
+    return {
+        programAddress: ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS,
+        accounts: lookupTableAccounts(payer, table, true),
+        data: concat([u32(0), getU64Codec().encode(recentSlot), new Uint8Array([bump])]),
+    };
+}
+
+function extendLookupTableInstruction(
+    payer: Address,
+    table: Address,
+    addresses: readonly Address[],
+): PipelineInstruction {
+    return {
+        programAddress: ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS,
+        accounts: lookupTableAccounts(payer, table, true),
+        data: concat([
+            u32(2),
+            getU64Codec().encode(BigInt(addresses.length)),
+            ...addresses.map((a) => getAddressEncoder().encode(a)),
+        ]),
+    };
+}
+
+function freezeLookupTableInstruction(payer: Address, table: Address): PipelineInstruction {
+    return {
+        programAddress: ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS,
+        accounts: lookupTableAccounts(payer, table, false),
+        data: u32(1),
+    };
 }
 
 function concat(parts: readonly ReadonlyUint8Array[]): Uint8Array {
@@ -540,27 +594,43 @@ export async function lookupTableAddresses(
     market: Market,
     tokenPrograms: readonly Address[],
 ): Promise<Address[]> {
-    const feeAuthority = await feeAuthorityPda(marketAddress);
-    const addresses: Address[] = [
-        PIPELINE_PROGRAM_ADDRESS,
-        await eventAuthorityPda(),
-        marketAddress,
-        market.marketState,
-        market.strategyProgram,
-        feeAuthority,
-    ];
     const mints = marketMints(market);
+    const sides: { mint: Address; vault: Address; tokenProgram: Address }[] = [];
     for (const [i, mint] of mints.entries()) {
         const tokenProgram = tokenPrograms[i];
         if (tokenProgram === undefined) {
             break;
         }
-        addresses.push(
-            mint,
-            market.vaults[i]!,
-            tokenProgram,
-            await associatedTokenAddress(feeAuthority, mint, tokenProgram),
-        );
+        sides.push({ mint, vault: market.vaults[i]!, tokenProgram });
+    }
+    return marketLookupTableAddresses({
+        strategyProgram: market.strategyProgram,
+        marketState: market.marketState,
+        mints: sides,
+    });
+}
+
+/**
+ * {@link lookupTableAddresses} for a market that may not exist yet: its strategy, state,
+ * and each mint (in the market's order) with its vault and token program.
+ */
+export async function marketLookupTableAddresses(input: {
+    strategyProgram: Address;
+    marketState: Address;
+    mints: readonly { mint: Address; vault: Address; tokenProgram: Address }[];
+}): Promise<Address[]> {
+    const marketAddress = await marketPda(input.strategyProgram, input.marketState);
+    const feeAuthority = await feeAuthorityPda(marketAddress);
+    const addresses: Address[] = [
+        PIPELINE_PROGRAM_ADDRESS,
+        await eventAuthorityPda(),
+        marketAddress,
+        input.marketState,
+        input.strategyProgram,
+        feeAuthority,
+    ];
+    for (const { mint, vault, tokenProgram } of input.mints) {
+        addresses.push(mint, vault, tokenProgram, await associatedTokenAddress(feeAuthority, mint, tokenProgram));
     }
     return [...new Set(addresses)];
 }

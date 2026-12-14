@@ -104,10 +104,12 @@
       "update_metadata": "aab62bef614ee1ba"
     },
     "strategy": {
+      "pipeline_check_seed": "84ae565117deb917",
       "pipeline_init_market": "b205a016f9ac0de0",
       "pipeline_market_info": "b4896cadd8074d61",
       "pipeline_quote": "868b5b3bb62598da",
       "pipeline_resolve_accounts": "0ce1ed6f2f7b063e",
+      "pipeline_seed_liquidity": "c5510c761841d451",
       "pipeline_swap": "a1ebc16b9beaa28c"
     }
   },

@@ -236,6 +236,8 @@ fn discriminators() -> Value {
             "pipeline_resolve_accounts": hex(&psi::discriminator::RESOLVE_ACCOUNTS),
             "pipeline_quote": hex(&psi::discriminator::QUOTE),
             "pipeline_swap": hex(&psi::discriminator::SWAP),
+            "pipeline_seed_liquidity": hex(&psi::discriminator::SEED_LIQUIDITY),
+            "pipeline_check_seed": hex(&psi::discriminator::CHECK_SEED),
         },
         "events": {
             "SwapEvent": hex(&events::discriminator::SWAP),

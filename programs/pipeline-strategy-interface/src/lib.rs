@@ -63,8 +63,8 @@ pub mod discriminator {
     pub const RESOLVE_ACCOUNTS: [u8; 8] = [12, 225, 237, 111, 47, 123, 6, 62];
     pub const QUOTE: [u8; 8] = [134, 139, 91, 59, 182, 37, 152, 218];
     pub const SWAP: [u8; 8] = [161, 235, 193, 107, 155, 234, 162, 140];
-    /// Optional extension: see [`super::seed_accounts`].
     pub const SEED_LIQUIDITY: [u8; 8] = [197, 81, 12, 118, 24, 65, 212, 81];
+    pub const CHECK_SEED: [u8; 8] = [132, 174, 86, 81, 23, 222, 185, 23];
 }
 
 /// Fixed accounts at the start of `pipeline_swap`, `pipeline_quote` and
@@ -140,7 +140,7 @@ pub mod seed_accounts {
     pub const PER_MINT: usize = 3;
 }
 
-/// Argument of `pipeline_seed_liquidity`.
+/// Argument of `pipeline_seed_liquidity` (and of `pipeline_check_seed`).
 #[derive(BorshSerialize, BorshDeserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SeedRequest {
     /// The most to take from each escrow, in mint order.
@@ -460,6 +460,34 @@ pub mod settlement {
     }
 }
 
+// Items added after the router's audit go below its last code: the router's bytes embed
+// the line numbers of this file's code (in panic locations), so adding lines above it would
+// change a verified build.
+
+/// Optional extension: `pipeline_check_seed` ([`discriminator::CHECK_SEED`]), the read-only
+/// companion of `pipeline_seed_liquidity`. It answers whether `pipeline_seed_liquidity`
+/// with the same [`SeedRequest`] and mints would be accepted: `Ok` means yes, and an error
+/// is the refusal. A launchpad calls it when a token launches, so a launch the strategy
+/// would refuse at graduation fails at once instead of raising money it can never seed.
+/// Pipeline's launchpad only launches into strategies that implement it.
+///
+/// Instruction data: the discriminator followed by a Borsh [`SeedRequest`]. Accounts: the
+/// fixed ones below, then any accounts the caller adds for the strategy to read. Every
+/// account is read-only and none signs, so the check writes nothing. Mints come in the
+/// order `pipeline_seed_liquidity` would get them.
+///
+/// The check must refuse whatever `pipeline_seed_liquidity` would refuse for this request,
+/// these mints and these token programs, and accept whatever it would accept. Calling one
+/// validation function from both keeps them agreeing. What exists only at seeding (the
+/// seeder, the escrows, the payer's SOL) can't be checked.
+pub mod check_seed_accounts {
+    pub const MINT_0: usize = 0;
+    pub const TOKEN_PROGRAM_0: usize = 1;
+    pub const MINT_1: usize = 2;
+    pub const TOKEN_PROGRAM_1: usize = 3;
+    pub const LEN: usize = 4;
+}
+
 /// Book of Knowledge Kani proofs (`cargo kani -p pipeline-strategy-interface`).
 #[cfg(kani)]
 mod bok_kani;
@@ -494,6 +522,10 @@ mod tests {
         assert_eq!(
             discriminator::SEED_LIQUIDITY,
             anchor_discriminator("pipeline_seed_liquidity")
+        );
+        assert_eq!(
+            discriminator::CHECK_SEED,
+            anchor_discriminator("pipeline_check_seed")
         );
     }
 

@@ -18,7 +18,9 @@
 //! Pools can also be created and funded in one call by another program through the
 //! optional `pipeline_seed_liquidity` entry point (a launchpad graduating a token, for
 //! example). Those pools live at an address derived from the seeder, so nobody can
-//! create or fund them first at a bad price.
+//! create or fund them first at a bad price. Its read-only companion
+//! `pipeline_check_seed` runs the same validation, so a launchpad can ask in advance
+//! whether a seed would be accepted.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
@@ -71,16 +73,23 @@ pub mod test_strategy_cp {
         ctx: Context<'info, SeedLiquidity<'info>>,
         request: psi::SeedRequest,
     ) -> Result<()> {
-        let params = InitParams::try_from_slice(&request.data).map_err(|_| CpError::BadInitData)?;
-        require!((params.fee_bps as u128) < BPS, CpError::BadInitData);
-        let [amount_a, amount_b] = request.amounts[..] else {
-            return err!(CpError::BadInitData);
-        };
-        require!(amount_a > 0 && amount_b > 0, CpError::OneSidedDeposit);
+        let accounts = &ctx.accounts;
+        let (params, [amount_a, amount_b]) = validate_seed(
+            &request,
+            [
+                (
+                    &accounts.mint_a.to_account_info(),
+                    &accounts.token_program_a.to_account_info(),
+                ),
+                (
+                    &accounts.mint_b.to_account_info(),
+                    &accounts.token_program_b.to_account_info(),
+                ),
+            ],
+        )?;
 
         // Reserves are what arrived from the escrows, so tokens sent to the vaults
         // beforehand can't change the opening price.
-        let accounts = &ctx.accounts;
         let mut arrived = [0u64; 2];
         for (i, (escrow, mint, vault, program, amount)) in [
             (
@@ -136,6 +145,27 @@ pub mod test_strategy_cp {
             lp_amount: 0,
         };
         set_return_data(&borsh_encode(&result)?);
+        Ok(())
+    }
+
+    /// Optional Pipeline extension, read-only: whether `pipeline_seed_liquidity` would
+    /// accept this request with these mints and token programs. It runs the same
+    /// validation and writes nothing. Remaining accounts are ignored.
+    pub fn pipeline_check_seed(ctx: Context<CheckSeed>, request: psi::SeedRequest) -> Result<()> {
+        let accounts = &ctx.accounts;
+        validate_seed(
+            &request,
+            [
+                (
+                    &accounts.mint_a.to_account_info(),
+                    &accounts.token_program_a.to_account_info(),
+                ),
+                (
+                    &accounts.mint_b.to_account_info(),
+                    &accounts.token_program_b.to_account_info(),
+                ),
+            ],
+        )?;
         Ok(())
     }
 
@@ -538,6 +568,28 @@ fn transfer_checked<'info>(
     Ok(())
 }
 
+/// Everything `pipeline_seed_liquidity` requires of its request, mints and token
+/// programs, and all that `pipeline_check_seed` checks, so the two can't disagree: valid
+/// [`InitParams`], two non-zero amounts, two different mints (one vault can't be both of
+/// the pool's), and each mint owned by its token program (which the vaults' creation also
+/// requires). Returns the params and the amounts.
+fn validate_seed(
+    request: &psi::SeedRequest,
+    [(mint_a, program_a), (mint_b, program_b)]: [(&AccountInfo, &AccountInfo); 2],
+) -> Result<(InitParams, [u64; 2])> {
+    let params = InitParams::try_from_slice(&request.data).map_err(|_| CpError::BadInitData)?;
+    require!((params.fee_bps as u128) < BPS, CpError::BadInitData);
+    let [amount_a, amount_b] = request.amounts[..] else {
+        return err!(CpError::BadInitData);
+    };
+    require!(amount_a > 0 && amount_b > 0, CpError::OneSidedDeposit);
+    require_keys_neq!(mint_a.key(), mint_b.key(), CpError::BadInitData);
+    for (mint, program) in [(mint_a, program_a), (mint_b, program_b)] {
+        require_keys_eq!(*mint.owner, program.key(), CpError::WrongAccount);
+    }
+    Ok((params, [amount_a, amount_b]))
+}
+
 /// The fee part of a pool's seeds: the first two bytes of the init data, which are the
 /// Borsh-encoded `fee_bps`.
 fn fee_seed(data: &[u8]) -> &[u8] {
@@ -637,6 +689,16 @@ pub struct SeedLiquidity<'info> {
     )]
     pub vault_b: InterfaceAccount<'info, TokenAccount>,
     pub associated_token_program: Program<'info, AssociatedToken>,
+}
+
+/// Accounts for `pipeline_check_seed`: two mints and their token programs, in seeding
+/// order, all read-only.
+#[derive(Accounts)]
+pub struct CheckSeed<'info> {
+    pub mint_a: InterfaceAccount<'info, Mint>,
+    pub token_program_a: Interface<'info, TokenInterface>,
+    pub mint_b: InterfaceAccount<'info, Mint>,
+    pub token_program_b: Interface<'info, TokenInterface>,
 }
 
 #[derive(Accounts)]

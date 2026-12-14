@@ -173,8 +173,10 @@ if the strategy follows these. Each is marked in `src/lib.rs`; the Pipeline repo
   metadata and SDK don't describe or build them. This starter pool has no LP shares and no
   withdrawal: add them before real users deposit.
 - **Launchpads graduating tokens into your pools:** implement the optional
-  `pipeline_seed_liquidity` (guide section 9; `programs/test-strategy-cp` in the Pipeline
-  repository has an example).
+  `pipeline_seed_liquidity` and its read-only companion `pipeline_check_seed`, which runs
+  the same validation without writing anything (guide section 9;
+  `programs/test-strategy-cp` in the Pipeline repository has an example). Pipeline's
+  launchpad only launches into strategies that implement both.
 
 Keep `programs/my-strategy/tests/common/mod.rs` (the deposit's accounts and the pool's
 address) and `metadata.json` in step with the program.

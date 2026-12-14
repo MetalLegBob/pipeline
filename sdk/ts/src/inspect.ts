@@ -68,8 +68,10 @@ export const FLAG_DESCRIPTIONS = {
     'mint-authority': 'A mint has a mint authority, so its supply can grow.',
     'freeze-authority':
         'A mint has a freeze authority, which can freeze token accounts (including market vaults and fee accounts).',
-    'transfer-hook': 'A mint has a transfer hook program set: every transfer calls it.',
-    'transfer-hook-authority': "A mint's transfer hook has an authority, which can set or change the hook program.",
+    'transfer-hook':
+        'A mint has a transfer hook program set: every transfer calls it, and it can refuse transfers, so holders may be unable to sell.',
+    'transfer-hook-authority':
+        "A mint's transfer hook has an authority, which can set or change the hook program at any time, including to one that blocks sales.",
     'transfer-fee': 'A mint charges a non-zero transfer fee now, or from a scheduled epoch.',
     'transfer-fee-authority': "A mint's transfer fee has an authority, which can set or change the fee.",
     'permanent-delegate': 'A mint has a permanent delegate, which can transfer or burn tokens from any account.',

@@ -78,6 +78,10 @@ export const STRATEGY_DISCRIMINATORS = {
     resolveAccounts: new Uint8Array([12, 225, 237, 111, 47, 123, 6, 62]),
     quote: new Uint8Array([134, 139, 91, 59, 182, 37, 152, 218]),
     swap: new Uint8Array([161, 235, 193, 107, 155, 234, 162, 140]),
+    /** Optional: a launchpad seeds a new market (strategy guide section 9). */
+    seedLiquidity: new Uint8Array([197, 81, 12, 118, 24, 65, 212, 81]),
+    /** Optional, read-only: would `seedLiquidity` accept this seed? */
+    checkSeed: new Uint8Array([132, 174, 86, 81, 23, 222, 185, 23]),
 } as const;
 
 /** Router instruction discriminators: `sha256("global:<name>")[..8]`. */

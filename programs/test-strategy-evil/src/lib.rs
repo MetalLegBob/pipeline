@@ -10,6 +10,8 @@
 //!
 //! `pipeline_seed_liquidity` has its own behaviours (see [`SEED_PRICED`]), including a
 //! seeded market that quotes from recorded reserves, for testing seeders' price checks.
+//! `pipeline_check_seed` accepts them all, and has behaviours of its own (see
+//! [`CHECK_REFUSES`]).
 
 use pipeline_strategy_interface::{self as psi, discriminator, TradeMode};
 use solana_program::{
@@ -73,6 +75,18 @@ pub const INIT_APPROVES_CREATOR_TOKENS: u8 = 7;
 pub const INFO_DECLARES_MINT_B: u8 = 8;
 pub const INFO_DECLARES_OUT_OF_RANGE: u8 = 9;
 pub const INFO_DECLARES_WITH_TRAILING_BYTE: u8 = 10;
+/// `info_mode`: `pipeline_market_info` reads a configuration account after the market
+/// state. It needs exactly that account, read-only, at [`info_config`], and fails with
+/// `NotEnoughAccountKeys` without it.
+pub const INFO_NEEDS_ACCOUNT: u8 = 11;
+/// `info_mode`: `pipeline_market_info` lists mint A twice: mints A, B, A with vaults A, B, A.
+pub const INFO_DUPLICATES_MINT_A: u8 = 12;
+
+/// The configuration account an [`INFO_NEEDS_ACCOUNT`] market's info reads (it needn't
+/// exist).
+pub fn info_config(program_id: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"evil-info-config"], program_id).0
+}
 
 pub fn process_instruction(
     program_id: &Pubkey,
@@ -85,7 +99,7 @@ pub fn process_instruction(
     let tag: [u8; 8] = tag.try_into().unwrap();
     match tag {
         discriminator::INIT_MARKET => init_market(program_id, accounts, rest),
-        discriminator::MARKET_INFO => market_info(accounts),
+        discriminator::MARKET_INFO => market_info(program_id, accounts),
         discriminator::RESOLVE_ACCOUNTS => {
             let request: psi::ResolveRequest = decode(rest)?;
             let state = State::load(&accounts[psi::trade_accounts::MARKET_STATE])?;
@@ -133,6 +147,7 @@ pub fn process_instruction(
         }
         discriminator::SWAP => swap(program_id, accounts, decode(rest)?),
         discriminator::SEED_LIQUIDITY => seed_liquidity(program_id, accounts, decode(rest)?),
+        discriminator::CHECK_SEED => check_seed(program_id, accounts, decode(rest)?),
         FORWARD_TO_ROUTER => forward_to_router(program_id, accounts, rest),
         _ => Err(ProgramError::InvalidInstructionData),
     }
@@ -317,6 +332,41 @@ pub const SEED_PRICED: u8 = 3;
 /// mint B then mint A, and its quotes and resolved accounts use those indices. Seeders
 /// must not assume a target lists its mints in seeding order.
 pub const SEED_PRICED_QUOTE_FIRST: u8 = 4;
+/// A [`SEED_PRICED`] market (honest prices, no reserve held aside) that takes a chosen
+/// part of each escrow and can lie in its market info. `SeedRequest::data` is this byte,
+/// then little-endian `take_a_bps u16, take_b_bps u16, short_a u64, short_b u64,
+/// info_mode u8`: it takes `amounts[i] × take_bps / 10,000 − short` of each mint, and its
+/// market state gets `info_mode` (see [`INFO_NEEDS_ACCOUNT`]). Omitted fields mean all of
+/// it, nothing short and honest info.
+pub const SEED_CONFIGURED: u8 = 5;
+/// Like [`SEED_TAKES_ESCROWS`] (everything to the two accounts after the per-mint
+/// accounts), but its market info declares the next two accounts as its vaults. A
+/// declared account that is a blank multisig-sized account of the mint's token program
+/// is first initialised as a 1-of-3 multisig whose signers are the three accounts after
+/// those: their keys choose its bytes, so it can be made to look like a token account.
+pub const SEED_DECLARES_OTHERS: u8 = 6;
+/// `pipeline_check_seed` behaviours, chosen by the first byte of `SeedRequest::data`.
+/// Every other byte (the seeding behaviours above) accepts the seed.
+///
+/// Refuses with [`CHECK_REFUSAL`].
+pub const CHECK_REFUSES: u8 = 7;
+/// Accepts only if the accounts after the four fixed ones are exactly the keys that
+/// follow this byte in `data` (32 bytes each), and no account it was given is writable
+/// or signs.
+pub const CHECK_EXPECTS_READ_ONLY: u8 = 8;
+/// Writes a byte into every account after the four fixed ones that this program owns.
+pub const CHECK_WRITES: u8 = 9;
+/// Transfers 0 lamports from the first account after the four fixed ones to the second,
+/// through the system program (the third), as if the first signed.
+pub const CHECK_SIGNS: u8 = 10;
+/// Accepts only if `SeedRequest::amounts` are the two little-endian u64 values that
+/// follow this byte in `data`.
+pub const CHECK_EXPECTS_AMOUNTS: u8 = 11;
+/// The custom error of [`CHECK_REFUSES`].
+pub const CHECK_REFUSAL: u32 = 7_777;
+
+/// The size of an SPL Token multisig.
+const MULTISIG_LEN: usize = 355;
 
 /// The associated token account program, for a [`SEED_PRICED`] market's vaults.
 const ASSOCIATED_TOKEN_PROGRAM: Pubkey =
@@ -397,7 +447,9 @@ fn seed_liquidity(
             .map_or(10_000, |b| u16::from_le_bytes([b[0], b[1]]))
     };
     let quote_first = behaviour == SEED_PRICED_QUOTE_FIRST;
-    let priced = behaviour == SEED_PRICED || quote_first;
+    let configured = behaviour == SEED_CONFIGURED;
+    let declares_others = behaviour == SEED_DECLARES_OTHERS;
+    let priced = behaviour == SEED_PRICED || quote_first || configured;
     let state_len = if priced { PRICED_LEN } else { STATE_LEN };
     // Create a market state at `["evil-seeded", seeder]`, paid by the rent payer.
     let (expected, bump) =
@@ -430,6 +482,7 @@ fn seed_liquidity(
         let balance = u64::from_le_bytes(escrow.try_borrow_data()?[64..72].try_into().unwrap());
         let amount = match (priced, i) {
             (false, _) => balance,
+            _ if configured => configured_take(&request, i),
             (true, 0) => request.amounts[0],
             (true, _) => (request.amounts[i] as u128 * knob(0) as u128 / 10_000) as u64,
         };
@@ -444,8 +497,12 @@ fn seed_liquidity(
         )?;
         taken.push(amount);
     }
+    if declares_others {
+        init_blank_multisigs(accounts, destinations)?;
+    }
     // A seeded market records its mints and the vaults its market info declares: the
-    // accounts it sent to, or for a priced market, its state's associated token accounts.
+    // accounts it sent to (or the next two), or for a priced market, its state's
+    // associated token accounts.
     {
         let mut data = state.try_borrow_mut_data()?;
         for i in 0..2.min(request.amounts.len()) {
@@ -461,6 +518,8 @@ fn seed_liquidity(
                     &ASSOCIATED_TOKEN_PROGRAM,
                 )
                 .0
+            } else if declares_others {
+                *accounts[destinations + 2 + i].key
             } else {
                 *accounts[destinations + i].key
             };
@@ -468,21 +527,32 @@ fn seed_liquidity(
             data[slot * 32..(slot + 1) * 32].copy_from_slice(mint.as_ref());
             data[(2 + slot) * 32..(3 + slot) * 32].copy_from_slice(vault.as_ref());
         }
+        if configured {
+            data[129] = request.data.get(21).copied().unwrap_or(0);
+        }
     }
     if priced {
         let mut data = state.try_borrow_mut_data()?;
         let base = STATE_LEN + 8;
         data[STATE_LEN..base].copy_from_slice(&PRICED_MARKER);
-        // Tokens held aside as a separate reserve don't price the pool.
-        let held_a = request
-            .data
-            .get(7..15)
-            .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+        // Tokens held aside as a separate reserve don't price the pool. A configured
+        // market prices honestly from everything it took.
+        let held_a = match configured {
+            true => 0,
+            false => request
+                .data
+                .get(7..15)
+                .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap())),
+        };
+        let (price_bps, sell_bps) = match configured {
+            true => (10_000, 10_000),
+            false => (knob(1), knob(2)),
+        };
         let pool_a = taken[0].saturating_sub(held_a);
         data[base..base + 8].copy_from_slice(&pool_a.to_le_bytes());
         data[base + 8..base + 16].copy_from_slice(&taken[1].to_le_bytes());
-        data[base + 16..base + 18].copy_from_slice(&knob(1).to_le_bytes());
-        data[base + 18..base + 20].copy_from_slice(&knob(2).to_le_bytes());
+        data[base + 16..base + 18].copy_from_slice(&price_bps.to_le_bytes());
+        data[base + 18..base + 20].copy_from_slice(&sell_bps.to_le_bytes());
         data[base + 20] = quote_first as u8;
     }
     if behaviour == SEED_ASSIGNS_PAYER {
@@ -500,12 +570,71 @@ fn seed_liquidity(
     Ok(())
 }
 
+/// What a [`SEED_CONFIGURED`] market takes of `amounts[i]`.
+fn configured_take(request: &psi::SeedRequest, i: usize) -> u64 {
+    let data = &request.data;
+    let take_bps = data
+        .get(1 + 2 * i..3 + 2 * i)
+        .map_or(10_000, |b| u16::from_le_bytes([b[0], b[1]]));
+    let short = data
+        .get(5 + 8 * i..13 + 8 * i)
+        .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+    let share = (request.amounts[i] as u128 * take_bps as u128 / 10_000) as u64;
+    share.saturating_sub(short)
+}
+
+/// For [`SEED_DECLARES_OTHERS`]: initialises each declared account that is a blank
+/// multisig-sized account of its mint's token program as a 1-of-3 multisig, with the
+/// three accounts after the declared ones as its signers.
+fn init_blank_multisigs(accounts: &[AccountInfo], destinations: usize) -> ProgramResult {
+    use psi::seed_accounts as seed;
+    let signers = accounts
+        .get(destinations + 4..destinations + 7)
+        .ok_or(ProgramError::NotEnoughAccountKeys)?;
+    for i in 0..2 {
+        let token_program = &accounts[seed::LEN + i * seed::PER_MINT + 2];
+        let declared = &accounts[destinations + 2 + i];
+        let blank = declared.owner == token_program.key
+            && declared.data_len() == MULTISIG_LEN
+            && declared.try_borrow_data()?.iter().all(|byte| *byte == 0);
+        if !blank {
+            continue;
+        }
+        let mut metas = vec![AccountMeta::new(*declared.key, false)];
+        metas.extend(
+            signers
+                .iter()
+                .map(|signer| AccountMeta::new_readonly(*signer.key, false)),
+        );
+        let mut infos = vec![declared.clone()];
+        infos.extend(signers.iter().cloned());
+        infos.push(token_program.clone());
+        // InitializeMultisig2 (19) with m = 1.
+        invoke(
+            &Instruction {
+                program_id: *token_program.key,
+                accounts: metas,
+                data: vec![19, 1],
+            },
+            &infos,
+        )?;
+    }
+    Ok(())
+}
+
 fn bytes_mode(init: &[u8]) -> u8 {
     init.first().copied().unwrap_or(0)
 }
 
-fn market_info(accounts: &[AccountInfo]) -> ProgramResult {
+fn market_info(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     let state = State::load(&accounts[0])?;
+    if state.info_mode == INFO_NEEDS_ACCOUNT {
+        match accounts {
+            [_, config] if *config.key == info_config(program_id) && !config.is_writable => {}
+            [_] => return Err(ProgramError::NotEnoughAccountKeys),
+            _ => return Err(ProgramError::InvalidArgument),
+        }
+    }
     let (mints, vaults) = match state.info_mode {
         1 => (
             vec![state.mint_a, state.mint_a],
@@ -513,6 +642,10 @@ fn market_info(accounts: &[AccountInfo]) -> ProgramResult {
         ),
         2 => (vec![state.mint_a], vec![state.vault_a]),
         3 => (vec![state.mint_a, state.mint_b], vec![state.vault_a]),
+        INFO_DUPLICATES_MINT_A => (
+            vec![state.mint_a, state.mint_b, state.mint_a],
+            vec![state.vault_a, state.vault_b, state.vault_a],
+        ),
         _ => (
             vec![state.mint_a, state.mint_b],
             vec![state.vault_a, state.vault_b],
@@ -685,6 +818,79 @@ fn swap<'a>(
 
 /// Accounts: router program, then the router instruction's accounts. Data: the router
 /// instruction data. Our `["pipeline-register"]` PDA signs.
+/// `pipeline_check_seed`: see [`CHECK_REFUSES`] and the behaviours after it.
+fn check_seed(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    request: psi::SeedRequest,
+) -> ProgramResult {
+    let extra = accounts
+        .get(psi::check_seed_accounts::LEN..)
+        .ok_or(ProgramError::NotEnoughAccountKeys)?;
+    match request.data.first().copied() {
+        Some(CHECK_REFUSES) => Err(ProgramError::Custom(CHECK_REFUSAL)),
+        Some(CHECK_EXPECTS_READ_ONLY) => {
+            let expected: Vec<&[u8]> = request.data[1..].chunks(32).collect();
+            let keys_match = extra.len() == expected.len()
+                && extra
+                    .iter()
+                    .zip(expected)
+                    .all(|(account, key)| account.key.as_ref() == key);
+            let read_only = accounts.iter().all(|a| !a.is_writable && !a.is_signer);
+            if keys_match && read_only {
+                Ok(())
+            } else {
+                msg!("check: keys match {}, read-only {}", keys_match, read_only);
+                Err(ProgramError::InvalidAccountData)
+            }
+        }
+        Some(CHECK_EXPECTS_AMOUNTS) => {
+            let expected: Vec<u64> = request.data[1..]
+                .chunks_exact(8)
+                .map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
+                .collect();
+            if request.amounts == expected {
+                Ok(())
+            } else {
+                msg!(
+                    "check: amounts {:?}, expected {:?}",
+                    request.amounts,
+                    expected
+                );
+                Err(ProgramError::InvalidArgument)
+            }
+        }
+        Some(CHECK_WRITES) => {
+            for account in extra.iter().filter(|a| a.owner == program_id) {
+                let mut data = account.try_borrow_mut_data()?;
+                if let Some(first) = data.first_mut() {
+                    *first = first.wrapping_add(1);
+                }
+            }
+            Ok(())
+        }
+        Some(CHECK_SIGNS) => {
+            let [from, to, system_program, ..] = extra else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let mut transfer = 2u32.to_le_bytes().to_vec();
+            transfer.extend_from_slice(&0u64.to_le_bytes());
+            invoke(
+                &Instruction {
+                    program_id: *system_program.key,
+                    accounts: vec![
+                        AccountMeta::new(*from.key, true),
+                        AccountMeta::new(*to.key, false),
+                    ],
+                    data: transfer,
+                },
+                &[from.clone(), to.clone(), system_program.clone()],
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 fn forward_to_router(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let (router, rest) = accounts
         .split_first()
