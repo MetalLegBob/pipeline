@@ -88,8 +88,9 @@ struct Market {
     supports_exact_out: bool,
 }
 
-/// Copy of the slot-filling part of `record_market` (lib.rs:796-801) and the
-/// `market_count` increment (lib.rs:808-811).
+/// Copy of the slot-filling part of `record_market` and the `market_count` increment.
+/// Its refusal of a vault equal to the market's own fee account (HackHack F-46) isn't
+/// modelled here; `router_audit_followups.rs` tests it.
 fn record_market(
     market: &mut Market,
     market_count: &mut u64,

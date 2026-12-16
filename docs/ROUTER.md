@@ -70,25 +70,28 @@ metadata and SDK don't describe or build them.
 An optional sixth instruction, `pipeline_seed_liquidity`, lets another program create and
 fund a market on a strategy in one call (for example, a launchpad graduating a token).
 Its read-only companion, `pipeline_check_seed`, answers in advance whether a seed would be
-accepted; a launchpad calls it when a token launches, so a launch its target would refuse
-fails at once. Strategies that accept graduations implement both. See
+accepted; a launchpad calls it when a token launches with the least seed it could offer at
+graduation, and the launch fails if the target refuses that seed. That shows the target
+accepts one seed: a target that refuses larger seeds or higher prices, or whose check and
+seeding disagree, can still refuse at graduation, and the launch then refunds. Strategies
+that accept graduations implement both. See
 [`STRATEGY-GUIDE.md`](STRATEGY-GUIDE.md) section 9. Neither is called by the router.
 
 ## Router instructions
 
 | Instruction | Who | Effect |
 |---|---|---|
-| `initialize_config` | The router's upgrade authority, once | Creates `Config` |
+| `initialize_config` | The router's upgrade authority, once | Creates `Config` and emits `ConfigChanged` |
 | `update_config` | `admin` | Admin, listing fee (0, or between the rent-exempt minimum and the cap), fee recipient, treasury owner |
 | `register_strategy(metadata_uri, interface_version, max_listing_fee_lamports)` | The strategy program's upgrade authority, or the program itself signing with its PDA `["pipeline-register"]` | Pays the listing fee (failing if above the caller's maximum) and creates `Strategy` |
 | `update_metadata(uri)` | The same | Updates `metadata_uri` |
 | `create_market(init_data, max_creator_lamports)` | Anyone | Funds the `setup_payer` with up to `max_creator_lamports`, calls `pipeline_init_market` with it as payer (the creator's own signature is never passed on), checks the payer is still a plain system account, refunds what's left, then calls `pipeline_market_info` and records the `Market` |
-| `register_existing_market` | Anyone | Records a market the strategy created by itself |
+| `register_existing_market` | Anyone | Records a market the strategy created by itself. Both this and `create_market` refuse a vault that is the market's fee account for that vault's mint (under either token program). The check runs when a market is recorded, so records written before it was added aren't re-checked. Records are permanent |
 | `route(amount_in, min_amount_out, integrator_fee_bps, hops)` | The trader | Up to 4 exact-in hops in one instruction; each hop is checked and charged like `swap` and spends what the previous one left the trader, through the trader's own token accounts. One minimum, on the last hop's output; an integrator fee once, on the first hop's input |
 | `record_lookup_table` | Anyone | Records a market's frozen address lookup table in `["lookup", market]`, after checking it holds every account the router needs for the market. The first valid table stays |
 | `init_fee_account` | Anyone | Creates a market's fee account for one mint, idempotently |
 | `swap(...)` | The trader | Below |
-| `sweep_fees` | Anyone | Moves a market's collected fees in one mint to the treasury's token account |
+| `sweep_fees` | Anyone | Moves the whole balance of a market's fee account for one mint (collected fees, and anything else sent to it) to the treasury's token account |
 
 The router has no pause: nothing the admin can do stops swaps, market creation or
 registration. `swap`, `create_market` and `register_existing_market` don't read `Config`.
@@ -185,7 +188,8 @@ ones return what they know and are asked again, up to four rounds.
   same transaction, and so does a program's PDA signing through a CPI. Sign
   `create_market` only with new keypairs, and don't pass a program's own PDAs as signers.
 - **Integrator fees have no cap.** The trader signs the rate; front-ends should show it.
-- **Loader-v4 programs** can't register yet; use the upgradeable loader (v3).
+- **Loader-v4 programs** can't register; use the upgradeable loader (v3). Loader-v4 was
+  abandoned in Agave 4.3 and will never be enabled.
 - **Audit.** Formally verified ([`VERIFICATION.md`](VERIFICATION.md)) and audited with
   Stronghold of Security ([`SECURITY-AUDIT.md`](SECURITY-AUDIT.md)), after three internal
   adversarial rounds. No external audit.

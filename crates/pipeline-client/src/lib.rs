@@ -298,16 +298,17 @@ pub fn lookup_table_addresses(
 
 /// `initialize_config`, signed by the router's upgrade authority.
 pub fn initialize_config(admin: &Pubkey, args: &ConfigArgs) -> Instruction {
+    let mut accounts = vec![
+        AccountMeta::new(*admin, true),
+        AccountMeta::new(pda::config(), false),
+        AccountMeta::new_readonly(pda::program_data(&PROGRAM_ID), false),
+        AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+    ];
+    accounts.extend(event_cpi_accounts());
     Instruction::new_with_bytes(
         PROGRAM_ID,
         &anchor_data("initialize_config", args),
-        vec![
-            AccountMeta::new(*admin, true),
-            AccountMeta::new(pda::config(), false),
-            AccountMeta::new_readonly(PROGRAM_ID, false),
-            AccountMeta::new_readonly(pda::program_data(&PROGRAM_ID), false),
-            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
-        ],
+        accounts,
     )
 }
 

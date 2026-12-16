@@ -1,7 +1,7 @@
 //! SOS audit 2, H045: `initialize_config` is bound to the router's upgrade authority, runs
 //! once, and only before the freeze. These tests cover the cases the hypothesis lists that
 //! the H035 replay test does not: a non-authority caller, a router frozen before init, and
-//! the unvalidated recipient fields and missing event at init.
+//! the unvalidated recipient fields and the event at init.
 //!
 //! `Env::new` initialises the config, so these tests build a bare SVM with the router
 //! deployed but no config yet.
@@ -83,10 +83,11 @@ fn h045_frozen_before_init_makes_config_impossible() {
 
 /// `initialize_config` checks only the listing fee. Recipients are stored as given, so a
 /// default `Pubkey` is accepted for both. This is INFO: only the upgrade authority can
-/// call init, and the config admin can change both fields later. The test records that
-/// init emits no `ConfigChanged` event, so indexers have to read the account.
+/// call init, and the config admin can change both fields later. Init emits the same
+/// `ConfigChanged` event as `update_config` (HackHack F-57), so indexers see the
+/// starting config without reading the account.
 #[test]
-fn h045_init_stores_recipients_unvalidated_and_emits_no_event() {
+fn h045_init_stores_recipients_unvalidated_and_emits_config_changed() {
     let mut env = bare_env();
     let args = init_args(Pubkey::default(), Pubkey::default());
     let ix = client::initialize_config(&env.admin.pubkey(), &args);
@@ -94,8 +95,13 @@ fn h045_init_stores_recipients_unvalidated_and_emits_no_event() {
     let config = client::decode_config(&env.account_data(&pda::config())).expect("config");
     assert_eq!(config.listing_fee_recipient, Pubkey::default());
     assert_eq!(config.treasury_owner, Pubkey::default());
-    assert!(
-        events(&meta).is_empty(),
-        "H045: initialize_config emitted an event; the note in the report is wrong"
-    );
+    match events(&meta).as_slice() {
+        [pipeline_events::PipelineEvent::ConfigChanged(event)] => {
+            assert_eq!(event.admin, env.admin.pubkey());
+            assert_eq!(event.listing_fee_lamports, 0);
+            assert_eq!(event.listing_fee_recipient, Pubkey::default());
+            assert_eq!(event.treasury_owner, Pubkey::default());
+        }
+        other => panic!("expected one ConfigChanged event, got {other:?}"),
+    }
 }

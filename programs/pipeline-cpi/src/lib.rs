@@ -28,6 +28,17 @@
 //! address, so a middle account of someone else's (one that approved the trader as its
 //! delegate) would keep whatever a later hop refunds or leaves unspent.
 //!
+//! A strategy can't trade its own markets through the router: the runtime refuses a call
+//! back into a program already on the stack, so the strategy, then the router, then the
+//! strategy again reverts the whole transaction. The same holds for a market of any program
+//! already on the stack. Call your own swap logic directly instead.
+//!
+//! The results report what the router charged and what the trader keeps, not every balance
+//! change: [`SwapResult::spent`] and [`RouteResult::spent`] are what the swap charged (an
+//! outside inflow into the input account during the call makes the balance drop by less),
+//! a route can leave a later hop's refund in a middle account, and [`RouteResult`] carries
+//! only the first hop's input-side fees. Measure your own accounts when you need more.
+//!
 //! See [`depth`] for the call-depth budget: a swap whose transfers run a Token-2022
 //! transfer hook needs four levels below the caller, so only a top-level instruction can
 //! make one under Solana's current limit of five.
@@ -333,8 +344,12 @@ impl SwapResult {
         }
     }
 
-    /// The total the trader parted with in the input mint: the swap's input plus the fees
-    /// taken in the input.
+    /// What the swap charged the trader in the input mint: the swap's input plus the fees
+    /// taken in the input. This is what the router charged, not the drop in the input
+    /// account's balance: if something else adds tokens to that account during the call (a
+    /// transfer hook, a `SyncNative`, a strategy's refund), the balance drops by less.
+    /// Measure the account before and after for the exact debit. Saturates rather than
+    /// overflows.
     pub fn spent(&self, input_mint: &Pubkey) -> u64 {
         let pipeline_fee = if self.fee_mint == *input_mint {
             self.pipeline_fee
@@ -580,9 +595,21 @@ pub struct RouteArgs {
 }
 
 /// What a route did, as the router returns it.
+///
+/// It doesn't report what stays in the route's middle accounts. A later hop may take only
+/// part of what the previous hop left the trader and refund or leave the rest (a launch
+/// that completes mid-route refunds the excess of a buy, for example); that residue stays in
+/// the hop's input account, so `amount_out / net_sent` is then not the execution price.
+/// After a successful route, middle accounts may hold tokens: check them, and never close a
+/// temporary middle account to anyone but its owner.
+///
+/// Only the first hop's input-side fees are here. Every later hop's Pipeline fee, and a
+/// first hop's fee taken in its output, are already netted out of `amount_out`; each hop's
+/// `SwapEvent` itemises them for indexers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteResult {
-    /// What the trader parted with in the first hop's input, before fees.
+    /// What the trader was charged for in the first hop's input, before fees. It counts all
+    /// of that input, even if a later hop refunded part of the value into a middle account.
     pub net_sent: u64,
     /// What the trader keeps from the last hop.
     pub amount_out: u64,
@@ -596,10 +623,13 @@ impl RouteResult {
     /// Byte length of the router's Borsh encoding.
     pub const LEN: usize = 8 * 4;
 
-    /// What the trader spent in the route's input mint: `net_sent` plus both fees taken
-    /// in it.
+    /// What the route charged the trader in its input mint: `net_sent` plus both fees taken
+    /// in it. As for [`SwapResult::spent`], this is what was charged, not the input
+    /// account's balance change. Saturates rather than overflows.
     pub fn spent(&self) -> u64 {
-        self.net_sent + self.input_pipeline_fee + self.integrator_fee
+        self.net_sent
+            .saturating_add(self.input_pipeline_fee)
+            .saturating_add(self.integrator_fee)
     }
 
     /// Decodes the router's return data.

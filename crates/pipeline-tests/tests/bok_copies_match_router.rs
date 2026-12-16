@@ -27,8 +27,10 @@ fn the_router_still_contains_the_copied_code() {
         // fetch_market_info's shape checks, record_market, mint_index
         "(psi::MIN_MARKET_MINTS..=psi::MAX_MARKET_MINTS).contains(&count)",
         "!info.mints[..i].contains(mint)",
-        "market.mints[i] = Pubkey::new_from_array(*mint);",
-        "market.vaults[i] = Pubkey::new_from_array(*vault);",
+        "let mint = Pubkey::new_from_array(*mint);",
+        "let vault = Pubkey::new_from_array(*vault);",
+        "market.mints[i] = mint;",
+        "market.vaults[i] = vault;",
         ".position(|m| m == mint)",
     ];
     let token_lines = [

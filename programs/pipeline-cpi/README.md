@@ -9,13 +9,18 @@ invoking the router's `swap` or `route` with its own PDA as the trader.
   `pipeline-client` builders and the TypeScript SDK produce), and `instruction` builds the
   router instruction with the trader signing and the input hook account count set.
 - `swap` and `route` invoke the router with your signer seeds and return its `SwapResult`
-  or `RouteResult`, read from return data that must come from the router.
+  or `RouteResult`, read from return data that must come from the router. `spent()` is
+  what the router charged, not your balance change; a route can leave a later hop's refund
+  in a middle account; and `RouteResult` carries only the first hop's input-side fees.
 - `read_market` reads the router's `Market` record on-chain; `MarketView::fee_side` says
   which fee account a swap needs.
 - `check_token_account` checks a token account's owner and mint, refusing mints and
   multisigs shaped like token accounts. A program that lets someone else build its
   transactions must check its output account this way (on a route, every hop's input and
-  output accounts): the router measures whatever accounts it is given.
+  output accounts): the router measures whatever accounts it is given. It doesn't check
+  the delegate or the close authority.
+- A strategy can't trade its own markets through the router: the runtime refuses the call
+  back into it.
 - `depth`: the call-depth budget. `stack_height` and `log_stack_height` report where your
   program runs; `swap_fits(input_hook, output_hook)` says whether a swap fits below it. A
   swap where either mint has a transfer hook needs four levels below the caller (a

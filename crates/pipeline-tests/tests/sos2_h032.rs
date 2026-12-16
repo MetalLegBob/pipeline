@@ -1,8 +1,8 @@
 //! SOS audit #2, H032: a declared vault can be a router-owned account.
 //!
-//! `MarketInfo.vaults` are not validated, so a hostile market can declare as its input
-//! vault (1) its own fee ATA, (2) the treasury ATA, (3) another market's fee ATA, or (4)
-//! another market's pool vault. These tests check, for each, that
+//! A hostile market can declare as its input vault (2) the treasury ATA, (3) another
+//! market's fee ATA, or (4) another market's pool vault. (1), its own fee ATA, is refused
+//! when the market is recorded since HackHack F-46. These tests check, for each, that
 //!   * the trader is debited exactly `net_sent + fees` and gets what the strategy paid;
 //!   * `SwapEvent.net_sent`/`pipeline_fee` are the real amounts (fee >= 25 bps of the
 //!     input), whatever balance the declared vault held before the swap;
@@ -41,10 +41,6 @@ struct EvilMarket {
 
 fn evil_state(mint_a: &Pubkey, mint_b: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[b"evil", mint_a.as_ref(), mint_b.as_ref()], &EVIL_ID).0
-}
-
-fn market_address(mint_a: &Pubkey, mint_b: &Pubkey) -> Pubkey {
-    pda::market(&EVIL_ID, &evil_state(mint_a, mint_b))
 }
 
 /// Evil market on (mint_a, mint_b) that declares `vault_a` as its A vault, or its own
@@ -203,63 +199,8 @@ fn mints(env: &mut Env) -> (Pubkey, Pubkey) {
     )
 }
 
-/// (1) Own fee ATA as the vault. Fee base and trader debit stay exact; the fee ATA gains
-/// input + fee per swap; the sweep's `FeesSwept.amount` is the whole balance, i.e. the sum
-/// of SwapEvent fees plus the donated trade input. Nothing can be taken back out.
-#[test]
-fn own_fee_ata_as_vault() {
-    let mut env = Env::new();
-    let (x, z) = mints(&mut env);
-    let own_fee = pda::fee_account(&market_address(&x, &z), &x, &TOKEN);
-    let m = evil_market(&mut env, x, z, Some(own_fee));
-    assert_eq!(m.vault_a, pda::fee_account(&m.market, &x, &TOKEN));
-    let treasury_owner = env.treasury_owner;
-    let treasury_x = env.create_ata(&treasury_owner, &x, &TOKEN);
-    let t = trader(&mut env, &m);
-
-    // The strategy can't debit the fee ATA (owned by the fee-authority PDA, not the market).
-    // Pre-fund it so a failure is the authority check, not "insufficient funds".
-    env.mint_to(&x, &TOKEN, &m.vault_a, 10 * AMOUNT);
-    let prefund = env.token_balance(&m.vault_a);
-    let before = prefund;
-    for behaviour in [REFUND_MORE, STEAL_FEES] {
-        let ix = evil_swap(
-            &m,
-            &t.keys.pubkey(),
-            &t.a,
-            &t.b,
-            behaviour,
-            vec![AccountMeta::new(m.vault_a, false)],
-        );
-        assert_fails_with(env.send(&[ix], &[&t.keys]), OWNER_MISMATCH);
-        assert_eq!(
-            env.token_balance(&m.vault_a),
-            before,
-            "H032: strategy moved tokens out of its own fee ATA"
-        );
-    }
-
-    let mut fees = 0;
-    for _ in 0..3 {
-        fees += swap_and_check(&mut env, &m, &t, "own fee ATA");
-    }
-    assert_eq!(
-        env.token_balance(&m.vault_a),
-        prefund + 3 * AMOUNT + fees,
-        "fee ATA holds donated input plus fees"
-    );
-
-    let swept = sweep(&mut env, &m.market, &x);
-    assert_eq!(
-        swept,
-        prefund + 3 * AMOUNT + fees,
-        "FeesSwept is the whole balance"
-    );
-    assert_eq!(env.token_balance(&m.vault_a), 0);
-    assert_eq!(env.token_balance(&treasury_x), swept, "treasury got it all");
-    // Observation: FeesSwept.amount - sum(SwapEvent.pipeline_fee) = the donated input.
-    assert_eq!(swept - fees, prefund + 3 * AMOUNT);
-}
+// (1) Own fee ATA as the vault: refused when the market is recorded since HackHack F-46
+// (`router_audit_followups.rs::f46_*`).
 
 /// Control: a plain transfer into a fee ATA opens the same gap between `FeesSwept.amount`
 /// and the sum of `SwapEvent.pipeline_fee`, with no vault trick at all. So the gap is not

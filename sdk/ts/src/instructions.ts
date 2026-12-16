@@ -97,9 +97,9 @@ export async function initializeConfig(input: { admin: Address; args: ConfigArgs
         [
             writableSigner(input.admin),
             writable(await configPda()),
-            readonly(PIPELINE_PROGRAM_ADDRESS),
             readonly(await programDataPda(PIPELINE_PROGRAM_ADDRESS)),
             readonly(SYSTEM_PROGRAM_ADDRESS),
+            ...(await eventCpiAccounts()),
         ],
         instructionData(DISCRIMINATORS.initializeConfig, getConfigArgsCodec(), input.args),
     );

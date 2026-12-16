@@ -55,6 +55,12 @@ pub mod pipeline {
         config.listing_fee_recipient = args.listing_fee_recipient;
         config.treasury_owner = args.treasury_owner;
         config.bump = ctx.bumps.config;
+        emit_cpi!(ConfigChanged {
+            admin: config.admin,
+            listing_fee_lamports: config.listing_fee_lamports,
+            listing_fee_recipient: config.listing_fee_recipient,
+            treasury_owner: config.treasury_owner,
+        });
         Ok(())
     }
 
@@ -1165,12 +1171,27 @@ fn record_market(
     created_by: Pubkey,
     bump: u8,
 ) -> Result<()> {
+    let (fee_authority, fee_bump) =
+        Pubkey::find_program_address(&[seeds::FEE_AUTHORITY, market.key().as_ref()], &crate::ID);
     market.strategy_program = strategy.program_id;
     market.market_state = market_state.key();
     market.mint_count = info.mints.len() as u8;
     for (i, (mint, vault)) in info.mints.iter().zip(&info.vaults).enumerate() {
-        market.mints[i] = Pubkey::new_from_array(*mint);
-        market.vaults[i] = Pubkey::new_from_array(*vault);
+        let mint = Pubkey::new_from_array(*mint);
+        let vault = Pubkey::new_from_array(*vault);
+        // A vault that is also the market's fee account for its mint would hand the
+        // strategy's liquidity to the treasury at the next sweep. The mint's token
+        // program isn't known here, so both candidates are refused. (A vault equal to
+        // another mint's fee account holds that other mint, so no swap can use it.)
+        for token_program in [token::TOKEN_PROGRAM_ID, token::TOKEN_2022_PROGRAM_ID] {
+            require_keys_neq!(
+                vault,
+                associated_token_address(&fee_authority, &mint, &token_program),
+                PipelineError::VaultIsFeeAccount
+            );
+        }
+        market.mints[i] = mint;
+        market.vaults[i] = vault;
     }
     market.supports_exact_out = info.supports_exact_out;
     market.fee_mint_index = declared_fee_mint
@@ -1184,8 +1205,6 @@ fn record_market(
     market.created_by = created_by;
     market.created_at = Clock::get()?.unix_timestamp;
     market.bump = bump;
-    let (_, fee_bump) =
-        Pubkey::find_program_address(&[seeds::FEE_AUTHORITY, market.key().as_ref()], &crate::ID);
     market.fee_authority_bump = fee_bump;
     strategy.market_count = strategy
         .market_count
@@ -1417,6 +1436,7 @@ pub struct MarketLookupTable {
     pub bump: u8,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct InitializeConfig<'info> {
     #[account(mut)]
@@ -1429,9 +1449,13 @@ pub struct InitializeConfig<'info> {
         bump,
     )]
     pub config: Account<'info, Config>,
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()))]
-    pub program: Program<'info, crate::program::Pipeline>,
-    #[account(constraint = program_data.upgrade_authority_address == Some(admin.key()) @ PipelineError::NotAdmin)]
+    /// The router's own ProgramData, whose upgrade authority must be the admin.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = bpf_loader_upgradeable::ID,
+        constraint = program_data.upgrade_authority_address == Some(admin.key()) @ PipelineError::NotAdmin,
+    )]
     pub program_data: Account<'info, ProgramData>,
     pub system_program: Program<'info, System>,
 }
@@ -1788,4 +1812,6 @@ pub enum PipelineError {
     BadRoute,
     #[msg("Not a frozen, active lookup table holding the market's accounts")]
     BadLookupTable,
+    #[msg("A market vault can't be one of the market's fee accounts")]
+    VaultIsFeeAccount,
 }

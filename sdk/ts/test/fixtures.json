@@ -1139,17 +1139,22 @@
           "isWritable": true
         },
         {
-          "address": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34",
-          "isSigner": false,
-          "isWritable": false
-        },
-        {
           "address": "3dpKiLEDnLxCDBybnc5N9iVSLDWpvVBhE4971w59JETL",
           "isSigner": false,
           "isWritable": false
         },
         {
           "address": "11111111111111111111111111111111",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "address": "8Zp1XYra8KUSDj3CpS4FbnAPewCncTPPWtz9Aq4b7L2N",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "address": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34",
           "isSigner": false,
           "isWritable": false
         }

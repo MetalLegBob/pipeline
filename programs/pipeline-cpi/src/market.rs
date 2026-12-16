@@ -113,6 +113,14 @@ pub const TOKEN_2022_PROGRAM_ID: Pubkey =
 /// A program that swaps as the trader must check its output account this way: the router
 /// measures what arrives in whatever output account it is given, so without the check
 /// whoever builds the transaction could take the output.
+///
+/// It checks nothing else: not the delegate, the close authority or the extensions. Anyone
+/// can create an account, set a close authority and hand ownership to `owner`. Changing the
+/// owner clears a delegate (and a wrapped-SOL account's close authority), and a close
+/// authority can close a non-native account only while it is empty, so no tokens can be
+/// taken that way; but such an account can disappear once emptied. A program that stores
+/// token account addresses can also require no close authority, or use only its own
+/// associated token accounts.
 pub fn check_token_account(
     account: &AccountInfo,
     owner: &Pubkey,

@@ -4,8 +4,9 @@
 //! produce those numbers when the router's input-side accounts alias each other. Anchor
 //! gives `UncheckedAccount`s no duplicate protection and the router rejects only
 //! `fee_account == trader_input` and `integrator == trader_input`, so every other pair
-//! (`input_vault == fee_account`, `trader_input == input_vault`, `integrator ==
-//! input_vault`, `integrator == fee_account`) is exercised here against the hostile
+//! (`trader_input == input_vault`, `integrator == input_vault`, `integrator ==
+//! fee_account`) is exercised here; `input_vault == fee_account` is refused when the
+//! market is recorded (HackHack F-46) against the hostile
 //! strategy's honest, short-output and over-refund behaviours.
 //!
 //! On every success the tests check, from balances measured directly in LiteSVM: the
@@ -34,14 +35,6 @@ const TAKE_MORE: u8 = 1;
 const SHORT_OUTPUT: u8 = 2;
 const REFUND_MORE: u8 = 3;
 const STEAL_FEES: u8 = 6;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum VaultKind {
-    /// The usual vault: the evil state PDA's ATA.
-    StrategyOwned,
-    /// The strategy declares the market's own Pipeline fee ATA as its input vault.
-    FeeAccount,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum IntegratorKind {
@@ -183,20 +176,13 @@ fn swap_and_check(
     );
 }
 
-fn alias_matrix(tp_a: Pubkey, vault_kind: VaultKind) {
+fn alias_matrix(tp_a: Pubkey) {
     let mut env = Env::new();
     let mint_a = env.create_mint(&tp_a, 6, None, None);
     let mint_b = env.create_mint(&TOKEN, 6, None, None);
     let state = evil_state(&mint_a, &mint_b);
     let fee_a = pda::fee_account(&pda::market(&EVIL_ID, &state), &mint_a, &tp_a);
-    let declared = match vault_kind {
-        VaultKind::StrategyOwned => None,
-        VaultKind::FeeAccount => Some(fee_a),
-    };
-    let m = evil_market(&mut env, mint_a, tp_a, mint_b, declared, 10 * RESERVE);
-    if vault_kind == VaultKind::FeeAccount {
-        assert_eq!(m.vault_a, fee_a, "setup: vault declared as the fee ATA");
-    }
+    let m = evil_market(&mut env, mint_a, tp_a, mint_b, None, 10 * RESERVE);
     let (trader, trader_a) = env.trader_with(&mint_a, &tp_a, 100 * RESERVE);
     let trader_b = env.create_ata(&trader.pubkey(), &mint_b, &TOKEN);
     let third = env.create_ata(&Pubkey::new_unique(), &mint_a, &tp_a);
@@ -224,7 +210,7 @@ fn alias_matrix(tp_a: Pubkey, vault_kind: VaultKind) {
                 let mut accounts = evil_swap_accounts(&m, &trader.pubkey(), &trader_a, &trader_b);
                 accounts.integrator_fee_account = integrator_account;
                 let label = format!(
-                    "tp {tp_a} vault {vault_kind:?} integrator {integrator:?} bps {bps} \
+                    "tp {tp_a} integrator {integrator:?} bps {bps} \
                      behaviour {behaviour}"
                 );
                 swap_and_check(
@@ -235,7 +221,7 @@ fn alias_matrix(tp_a: Pubkey, vault_kind: VaultKind) {
         }
     }
 
-    println!("tp {tp_a} vault {vault_kind:?}: {cases} alias cases checked");
+    println!("tp {tp_a}: {cases} alias cases checked");
     assert_eq!(cases, 39);
 
     // Everything in the fee ATA (for a vault declared as the fee ATA, that includes the
@@ -272,7 +258,7 @@ fn alias_matrix(tp_a: Pubkey, vault_kind: VaultKind) {
         0,
         fee_a,
         &watched,
-        &format!("tp {tp_a} vault {vault_kind:?} after sweep"),
+        &format!("tp {tp_a} after sweep"),
     );
 }
 
@@ -280,25 +266,17 @@ fn alias_matrix(tp_a: Pubkey, vault_kind: VaultKind) {
 /// normal hostile market (SPL input mint).
 #[test]
 fn h009_integrator_aliases_on_hostile_market_spl() {
-    alias_matrix(TOKEN, VaultKind::StrategyOwned);
+    alias_matrix(TOKEN);
 }
 
 #[test]
 fn h009_integrator_aliases_on_hostile_market_token_2022() {
-    alias_matrix(TOKEN_2022, VaultKind::StrategyOwned);
+    alias_matrix(TOKEN_2022);
 }
 
-/// `input_vault == fee_account`, alone and together with `integrator == input_vault ==
-/// fee_account`; consecutive swaps also make `vault_before` include earlier fees.
-#[test]
-fn h009_vault_declared_as_fee_account_matrix_spl() {
-    alias_matrix(TOKEN, VaultKind::FeeAccount);
-}
-
-#[test]
-fn h009_vault_declared_as_fee_account_matrix_token_2022() {
-    alias_matrix(TOKEN_2022, VaultKind::FeeAccount);
-}
+// `input_vault == fee_account` can no longer arise: since HackHack F-46 the router
+// refuses to record a market that declares its own fee account as a vault
+// (`router_audit_followups.rs::f46_*`).
 
 // ------------------------------------------------------------ trader_input == input_vault
 

@@ -114,7 +114,16 @@ lets someone else build the transaction (a permissionless crank, a keeper) must 
 - the output account is its own: `check_token_account(output, pda, mint)`. Without this,
   whoever builds the transaction can have your swap pay into their account (the
   `the_vault_refuses_output_sent_to_someone_else` test shows the vault refusing it).
-  `check_token_account` refuses mints and multisigs laid out to look like token accounts;
+  `check_token_account` refuses mints and multisigs laid out to look like token accounts.
+  It checks the token program, the account kind, that it is initialised, the mint and the
+  owner, and nothing else: not the delegate, not the close authority and not the
+  extensions. Anyone can create an account, set a close authority on it and hand its
+  ownership to your PDA. A delegate is cleared when ownership changes, and a close
+  authority on a non-native account can close it only while it is empty (a wrapped-SOL
+  account's close authority is cleared too), so no tokens can be taken that way, but an
+  account planted like this can disappear once it is empty. If your program stores token
+  account addresses, require no close authority as well, or use only its own associated
+  token accounts;
 - on a route, every hop's input and output accounts are its own, not only the ends. The
   router chains hops by address (each hop spends from the previous hop's output account)
   and never asks whose those accounts are. A middle account of someone else's that has
@@ -135,7 +144,11 @@ Other things to know:
 - **CPI Guard.** A Token-2022 account with CPI Guard enabled can't be spent by the router.
   Don't enable it on accounts your program trades from.
 - **Reentrancy.** The runtime refuses a call back into a program already on the stack, so
-  a strategy can't call your program in the middle of your swap.
+  a strategy can't call your program in the middle of your swap. The same rule means a
+  strategy can't trade its own markets through the router: your program, then the router,
+  then your program again is refused, and the whole transaction reverts. This holds for
+  any program already on the stack, so a route can't pass through a market of a strategy
+  that called it either. To trade your own market, call your own swap logic directly.
 
 ## 5. Reading the result
 
@@ -154,12 +167,33 @@ other program (`CpiError::NoRouterResult`). If you invoke the router yourself, c
 | `integrator_fee` | The integrator's fee, in the input mint |
 | `fee_mint` | The input mint, or the output mint when the fee was taken in the output |
 
-`result.kept(output_mint)` is what you keep and `result.spent(input_mint)` what you parted
-with in the input mint. `RouteResult` has `net_sent` (the first hop's input), `amount_out`
-(what you keep from the last hop), `integrator_fee` and `input_pipeline_fee` (Pipeline's
-fee taken in the input mint: the first hop's fee if it paid on its input, otherwise 0);
-`result.spent()` adds them up. The router also emits a `SwapEvent`
-per hop, which indexers find in your transaction like any other swap.
+`result.kept(output_mint)` is what you keep and `result.spent(input_mint)` what the swap
+charged you in the input mint. `RouteResult` has `net_sent` (the first hop's input),
+`amount_out` (what you keep from the last hop), `integrator_fee` and `input_pipeline_fee`
+(Pipeline's fee taken in the input mint: the first hop's fee if it paid on its input,
+otherwise 0); `result.spent()` adds them up. The router also emits a `SwapEvent` per hop,
+which indexers find in your transaction like any other swap.
+
+What the results don't say:
+
+- **`spent()` is what you were charged, not your balance change.** The router charges
+  `net_sent` from what left your input account or arrived in the vault, whichever is
+  larger, capped at `amount_in`. If something else adds tokens to your input account during
+  the call (a transfer hook, a `SyncNative`, a strategy refunding you), your balance drops
+  by less than `spent()`. To book the exact debit, measure your own balance before and
+  after. Both `spent()`s saturate rather than overflow.
+- **A route can leave tokens in its middle accounts.** A later hop may take only part of
+  what the previous hop left you and refund or leave the rest, for example a launch that
+  completes and refunds the excess of a buy. That residue stays in the hop's input account,
+  `net_sent` still counts all of the first hop's input, and `amount_out / net_sent` is then
+  not the price you got. After a successful route, middle accounts may hold tokens: check
+  them, and never close a temporary middle account to anyone but its owner, or whoever
+  receives the account's lamports and tokens takes the residue.
+- **`RouteResult` carries only the first hop's input-side fees.** Every later hop's
+  Pipeline fee, and a first hop's fee taken in its output, are not in it. They are already
+  netted out of `amount_out`, and each hop's `SwapEvent` itemises them for indexers. A
+  program that needs per-hop fees on-chain must compute them itself
+  (`pipeline_strategy_interface::fees`) from its own balance snapshots.
 
 Return data copied from transaction metadata (simulations, `getTransaction`) has its
 trailing zero bytes trimmed; `SwapResult::decode` and `RouteResult::decode` accept that.

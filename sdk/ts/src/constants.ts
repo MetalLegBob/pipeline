@@ -19,6 +19,9 @@ export const LOOKUP_TABLE_ONE_TRANSACTION_ADDRESSES = 16;
 /** Wrapped SOL (SPL Token). */
 export const NATIVE_MINT_ADDRESS: Address = address('So11111111111111111111111111111111111111112');
 
+/** Wrapped SOL (Token-2022). */
+export const TOKEN_2022_NATIVE_MINT_ADDRESS: Address = address('9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP');
+
 /** The all-zero address, used as the trader of anonymous quotes. */
 export const DEFAULT_ADDRESS: Address = SYSTEM_PROGRAM_ADDRESS;
 

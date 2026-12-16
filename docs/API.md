@@ -83,7 +83,7 @@ For example, `/v1/markets?require=checks-passed` lists only markets whose curren
 
 Some strategies are launchpads: their markets trade until they raise a threshold, then move their liquidity into a market of another strategy. For launchpad strategies whose markets graduate into another AMM, each market on `/v1/markets` and `/v1/markets/{market}` has a `graduation` object, decoded from its market-state account; other markets have `graduation: null`. Fields:
 
-- `status`: `awaiting_funds`, `trading`, `complete` (the threshold is reached and anyone may graduate it), `graduated` or `refunding` (a launch that didn't graduate in time, being refunded). Refunds can open before the status says `refunding`: see `refunds_open`.
+- `status`: `awaiting_funds`, `trading`, `complete` (the threshold is reached and anyone may graduate it), `graduated`, `refunding` (a launch that didn't graduate in time, being refunded) or `cancelled` (a launch cancelled before it opened). Refunds can open before the status says `refunding`: see `refunds_open`.
 - `target_program` and `target_name`: the strategy it graduates into, and that strategy's metadata `name` when its metadata is valid (otherwise `null`).
 - `opened_at`: when the launch opened for trading; `null` before.
 - `deadline_at`: when trading stops and refunds open if the launch hasn't reached its threshold; `null` if it has no deadline or hasn't opened.
@@ -92,7 +92,7 @@ Some strategies are launchpads: their markets trade until they raise a threshold
 - `price_tolerance_bps` and `price_check_on_target`: how far the new market's mid price may be from the launch's final price. 10000 turns the check off.
 - `lp_policy` (`locked`, `burn` or `creator`) and `lp_recipient`: where the new market's LP tokens go.
 - `threshold` and `raised`: quote to raise, and raised so far, in the quote mint's smallest units.
-- `refund_quote` and `refund_tokens`: the refund pool and the tokens it is shared between, fixed by the first refund; `"0"` before. `redeemed`: tokens returned so far.
+- `refund_quote` and `refund_tokens`: the refund pool and the tokens it is shared between, fixed by the first refund; `"0"` before. A launch that reached its deadline refunds the quote it raised; one that completed but didn't graduate in time refunds its whole balance less the creator's fees. `redeemed`: tokens returned so far.
 - `refund_rate`: `{ "quote", "tokens" }`; returning `r` tokens pays `floor(r × quote / tokens)` quote. Fixed once `refunding`; before, what the first refund would fix as of the launch's last recorded balance. `null` if nothing was sold.
 - `graduated_at`, `graduated_program` and `graduated_market` (the market it graduated into); `null` until graduated.
 

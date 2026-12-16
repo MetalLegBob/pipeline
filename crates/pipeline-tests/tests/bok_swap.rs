@@ -515,39 +515,9 @@ fn bok_inv_swap_13_integrator_aliasing_market_accounts_keeps_the_debit_bound() {
     }
 }
 
-/// INV-SWAP-13: a strategy may declare the market's own Pipeline fee account as its
-/// input vault (`input_vault = fee_account`). The trader's input is then donated to
-/// Pipeline, and Pipeline is not undercharged: `net_sent = amount_in`,
-/// `pipeline_fee = pipeline_fee(amount_in)`, and the fee account rises by
-/// `amount_in + pipeline_fee`, which is exactly the trader's debit.
-#[test]
-fn bok_inv_swap_13_vault_declared_as_fee_account_is_not_undercharged() {
-    let mut env = Env::new();
-    let mint_a = env.create_mint(&TOKEN, 6, None, None);
-    let mint_b = env.create_mint(&TOKEN, 6, None, None);
-    let state = evil_state(&mint_a, &mint_b);
-    let fee_a = pda::fee_account(&pda::market(&EVIL_ID, &state), &mint_a, &TOKEN);
-    let m = evil_market(&mut env, mint_a, TOKEN, mint_b, Some(fee_a), RESERVE);
-    assert_eq!(m.vault_a, fee_a);
-    let (trader, trader_a) = env.trader_with(&mint_a, &TOKEN, 10_000_000);
-    let trader_b = env.create_ata(&trader.pubkey(), &mint_b, &TOKEN);
-    let amount = 1_000_000u64;
-    let before = balances(&env, &[trader_a, trader_b, fee_a]);
-    let accounts = evil_swap_accounts(&m, &trader.pubkey(), &trader_a, &trader_b);
-    let meta = send_swap(
-        &mut env,
-        client::swap(&accounts, &evil_args(HONEST, amount, 0)),
-        &trader,
-    )
-    .expect("vault = fee account");
-    let after = balances(&env, &[trader_a, trader_b, fee_a]);
-    let (r, _) = reported(&meta);
-    assert_eq!(r.net_sent, amount);
-    assert_eq!(r.pipeline_fee, fees::pipeline_fee(amount));
-    assert_eq!(before[0] - after[0], amount + r.pipeline_fee);
-    assert_eq!(after[2] - before[2], amount + r.pipeline_fee);
-    assert_eq!(after[1] - before[1], amount);
-}
+// A strategy declaring the market's own Pipeline fee account as its input vault
+// (`input_vault = fee_account`) is refused when the market is recorded (HackHack F-46);
+// see `router_audit_followups.rs::f46_*`.
 
 // ------------------------------------------------------------------- INV-SWAP-16
 
