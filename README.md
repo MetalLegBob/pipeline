@@ -45,6 +45,7 @@ devnet in a few minutes.
 | Check a strategy's market (yours or anyone's) | [`crates/pipeline-check`](crates/pipeline-check/README.md) |
 | Show and filter trust facts (upgradeable, verified build, token powers) | [`docs/INTEGRATOR-GUIDE.md`](docs/INTEGRATOR-GUIDE.md) section 5, [`sdk/ts`](sdk/ts/README.md) |
 | Understand the router | [`docs/ROUTER.md`](docs/ROUTER.md) |
+| Decode a failed transaction's error code | [`docs/ERRORS.md`](docs/ERRORS.md) |
 | See how it's verified and audited | [`docs/VERIFICATION.md`](docs/VERIFICATION.md), [`docs/SECURITY-AUDIT.md`](docs/SECURITY-AUDIT.md) |
 
 ## Repository
