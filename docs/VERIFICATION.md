@@ -55,9 +55,8 @@ solana-verify get-program-hash -u <cluster> PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXid
 ```
 
 The last two hashes match when the deployed router was built from the commit you checked
-out. The router on devnet is built from tag `v0.6.0`, with hash
-`1a240ae62a47adeffd89caf0062b6daa89ca0a80ead1c3536de26820b93323f8`; `main` is ahead of it by the
-change that lets an integrator be paid in the output mint, so check out the tag to compare. The Docker image and platform tools are pinned in `programs/Cargo.toml`
+out. The router on devnet is built from tag `v0.7.1`, with hash
+`a64eba0501c4426e119570284d950a7f16c00dba63f0f9bc2e6bbd1c318f035c`. The Docker image and platform tools are pinned in `programs/Cargo.toml`
 (`[workspace.metadata.cli]` and `[workspace.metadata.solana]`).
 
 Two things keep the bytes stable:

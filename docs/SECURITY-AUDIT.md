@@ -37,9 +37,31 @@ together with other code:
 
 Both fixes are live on devnet since 2026-12-19 (tag `v0.6.0`).
 
-**Not audited yet:** letting an integrator be paid in the output mint, which is on `main` and
-not deployed. Its settlement maths is proven with Kani, and it is covered by integration tests
-and the router's fuzzer.
+**Paying an integrator in the output mint (2026-12-23, an internal review of that change).**
+Reviewed before it was deployed; no outside audit has covered it. One high finding, fixed
+before any deployment (it was in tag `v0.7.0`, which never ran on devnet). The fixed router is live
+on devnet since 2026-12-23 (tag `v0.7.1`):
+
+- **A route could spend intermediate tokens the trader already held.** `route` read the mint of
+  the integrator's account at the start to pick the hop that pays, and that hop read it again
+  to pick the side. A hostile strategy in an earlier hop could change the account's mint in
+  between and move the fee onto a later hop's input, which had been sized with no room for it.
+  The loss was limited to the rate the trader signed, but the route's minimum didn't catch it.
+  The router now reads the mint once, before any other program runs, and a changed account
+  makes the route fail (`router_integrator_mint_change.rs`).
+
+Three low points are accepted:
+
+- **The trader signs the integrator's account, not the side.** An account that isn't an
+  associated token account could change its mint before the transaction lands. The signed rate
+  still limits the fee. Front-ends should use associated token accounts.
+- **Programs built on an older `pipeline-cpi`** that let their caller choose the integrator's
+  account should check its mint, because `kept()` counts an output-side fee as theirs.
+- **Routes that repeat one account dozens of times per hop** reach the heap limit a little
+  sooner. With distinct accounts, Solana's limit of 64 per transaction still comes first.
+
+Its settlement maths is proven with Kani, and it is covered by integration tests and the
+router's fuzzer.
 
 ---
 

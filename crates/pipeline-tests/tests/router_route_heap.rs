@@ -9,9 +9,13 @@
 //! | Hops | Distinct extra accounts per hop | Then | One account repeated per hop | Then |
 //! |---|---|---|---|---|
 //! | 1 | 48 | account limit | 123 | heap |
-//! | 2 | 20 | account limit | 69 | heap |
-//! | 3 | 10 | account limit | 41 | heap |
-//! | 4 | 6 | account limit | 26 | heap |
+//! | 2 | 20 | account limit | 66 (52) | heap |
+//! | 3 | 10 | account limit | 38 (31) | heap |
+//! | 4 | 6 | account limit | 22 (18) | heap |
+//!
+//! In brackets: with an integrator paid out of an output, whose fee transfer passes that
+//! hop's accounts on once more. Their own account counts towards the 64, so the distinct
+//! limits are then up to one lower, and still come first.
 
 #![allow(clippy::result_large_err)]
 

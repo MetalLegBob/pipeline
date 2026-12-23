@@ -92,8 +92,11 @@ pub mod op {
     pub const FREEZE: u8 = 16;
     /// `account, mint, authority`: `ThawAccount`.
     pub const THAW: u8 = 17;
+    /// `account, program`: zeroes an account this program owns and assigns it to
+    /// `program`, so a later operation can turn it into something else.
+    pub const ASSIGN: u8 = 18;
 }
-pub const OP_COUNT: u8 = 18;
+pub const OP_COUNT: u8 = 19;
 
 /// How an amount operand is encoded: a selector byte, then its payload.
 pub mod amount {
@@ -529,6 +532,10 @@ impl<'info> Script<'_, 'info> {
                     vec![tag],
                 )
             }
+            op::ASSIGN => {
+                let (account, program) = (self.account(r)?, self.account(r)?);
+                assign(account, program.key)
+            }
             op::REVOKE => {
                 let (source, owner) = (self.account(r)?, self.account(r)?);
                 self.call(
@@ -585,6 +592,13 @@ fn mint_decimals(mint: &AccountInfo) -> u8 {
         .ok()
         .and_then(|data| data.get(44).copied())
         .unwrap_or(0)
+}
+
+/// Works only for accounts this program owns; the runtime refuses the rest.
+fn assign(account: &AccountInfo, owner: &Pubkey) -> ProgramResult {
+    account.try_borrow_mut_data()?.fill(0);
+    account.assign(owner);
+    Ok(())
 }
 
 fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> ProgramResult {

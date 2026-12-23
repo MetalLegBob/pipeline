@@ -248,6 +248,55 @@ fn an_account_in_neither_mint_is_refused() {
     }
 }
 
+/// An account no token program owns can carry the output mint's bytes, but can't be paid.
+#[test]
+fn a_forged_token_account_is_refused() {
+    let mut w = sol_world();
+    let forged = Pubkey::new_unique();
+    let mut account = w.env.svm.get_account(&w.integrator_out).unwrap();
+    account.owner = Pubkey::new_unique();
+    w.env.svm.set_account(forged, account).unwrap();
+    assert!(w.sell(Some(forged), &args(TOKENS / 2, 0, BPS)).is_err());
+    assert_eq!(w.balance(w.token), TOKENS);
+}
+
+/// Fees in the output need the trader's authority over the output account. Swapping into
+/// someone else's account is refused, and as their delegate the trader can spend only
+/// what this swap delivered.
+#[test]
+fn an_output_account_the_trader_does_not_own_is_never_overcharged() {
+    let mut w = token_world();
+    let owner = Keypair::new();
+    w.env.svm.airdrop(&owner.pubkey(), SOL).unwrap();
+    let theirs = w.env.create_ata(&owner.pubkey(), &w.out_mint, &TOKEN);
+    w.env.mint_to(&w.out_mint.clone(), &TOKEN, &theirs, TOKENS);
+    w.out = theirs;
+    let swap = args(TOKENS / 2, 0, BPS);
+    assert!(w.sell(Some(w.integrator_out), &swap).is_err());
+    assert_eq!(w.balance(theirs), TOKENS);
+
+    // SPL Token `Approve` for more than the fee.
+    let mut data = vec![4u8];
+    data.extend_from_slice(&u64::MAX.to_le_bytes());
+    let approve = client::Instruction::new_with_bytes(
+        TOKEN,
+        &data,
+        vec![
+            client::AccountMeta::new(theirs, false),
+            client::AccountMeta::new_readonly(w.trader.pubkey(), false),
+            client::AccountMeta::new_readonly(owner.pubkey(), true),
+        ],
+    );
+    w.env.send(&[approve], &[&owner]).expect("approve");
+    let meta = w
+        .sell(Some(w.integrator_out), &swap)
+        .expect("the delegate can pay the fee");
+    let event = swap_events(&meta).pop().unwrap();
+    assert_eq!(w.balance(theirs), TOKENS + event.kept());
+    let refused = w.sell(Some(w.integrator_out), &args(TOKENS / 4, 0, 10_001));
+    assert_fails_with(refused, "InsufficientOutput");
+}
+
 /// Exact-out: the strategy is asked for enough to cover both fees, and the trader keeps at
 /// least what they wanted.
 #[test]

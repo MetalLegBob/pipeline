@@ -181,7 +181,8 @@ function depositInstruction(
 
 async function main() {
     const admin = await loadAdmin();
-    log(`RPC ${rpcUrl}, wallet ${admin.address}`);
+    // Only the host: a private RPC's URL carries its API key.
+    log(`RPC ${new URL(rpcUrl).host}, wallet ${admin.address}`);
 
     // 1. Config.
     const configAddress = await pipeline.configPda();
@@ -333,6 +334,50 @@ async function main() {
     for (const [name, ok] of checks) log(`${ok ? 'PASS' : 'FAIL'} ${name}`);
     log(`swap ${signature}: received ${received}, fee ${swapEvent.data.pipelineFee}, ${tx.meta.computeUnitsConsumed} CU`);
     if (checks.some(([, ok]) => !ok)) process.exit(1);
+
+    // 7. The same swap with an integrator paid out of the output (1%).
+    const integrator = (await generateKeyPairSigner()).address;
+    const integratorB = await ata(integrator, mintB);
+    await send(admin, [
+        await getCreateAssociatedTokenIdempotentInstructionAsync({ payer: admin, owner: integrator, mint: mintB }),
+    ]);
+    const [traderA, traderB] = [await tokenBalance(adminA), await tokenBalance(adminB)];
+    const integratorSwap = await send(admin, [
+        await pipeline.swap(
+            {
+                trader: admin.address,
+                strategyProgram: CP_PROGRAM,
+                marketState: pool,
+                traderInput: adminA,
+                traderOutput: adminB,
+                inputVault: vaultA,
+                inputMint: mintA,
+                outputMint: mintB,
+                inputTokenProgram: TOKEN_PROGRAM_ADDRESS,
+                outputTokenProgram: TOKEN_PROGRAM_ADDRESS,
+                integratorFeeAccount: integratorB,
+                strategyAccounts,
+            },
+            {
+                mode: pipeline.TradeMode.ExactIn,
+                amountIn: SWAP_AMOUNT,
+                amountOut: 0n,
+                minAmountOut: 1n,
+                integratorFeeBps: 100,
+                extra: new Uint8Array(),
+            },
+        ),
+    ]);
+    const paid = await tokenBalance(integratorB);
+    const kept = (await tokenBalance(adminB)) - traderB;
+    const spent = traderA - (await tokenBalance(adminA));
+    const integratorChecks: [string, boolean][] = [
+        ['integrator is paid 1% of the output, rounded up', paid === (paid + kept + 99n) / 100n],
+        ['only the amount and Pipeline’s fee left the input', spent === SWAP_AMOUNT + expectedFee],
+    ];
+    for (const [name, ok] of integratorChecks) log(`${ok ? 'PASS' : 'FAIL'} ${name}`);
+    log(`swap ${integratorSwap}: kept ${kept}, integrator ${paid}`);
+    if (integratorChecks.some(([, ok]) => !ok)) process.exit(1);
     log('smoke test passed');
     process.exit(0);
 }

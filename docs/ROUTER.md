@@ -125,9 +125,9 @@ registration. `swap`, `create_market` and `register_existing_market` don't read 
    taken from the output, when the output is the market's fee mint (the trader keeps the
    rest, and the minimum applies to that); otherwise `ceil(net_sent × 0.25%)` from the
    input. An optional integrator fee, at a rate the trader signs, is taken in the mint the
-   integrator's account holds: on top of the input, or out of what arrived (the second is
-   not live on devnet yet: until the router is upgraded, it refuses such an account). The minimum
-   applies after every fee taken in the output, and fees that add up to more than arrived are
+   integrator's account holds: on top of the input, or out of what arrived. The router
+   reads that mint once, before any other program runs, so nothing in the transaction can
+   change the side. The minimum applies after every fee taken in the output, and fees that add up to more than arrived are
    refused. The fee transfers run the mints' transfer hooks after step 5, so the router then
    re-reads the trader's output and refuses the swap if it fell below what was measured,
    less any fee taken from it.
@@ -157,8 +157,8 @@ dips into intermediate tokens the trader already held.
 | `ConfigChanged` | The whole config after the change: `admin`, `listing_fee_lamports`, `listing_fee_recipient`, `treasury_owner` |
 
 Decode them with `pipeline-events` (Rust) or the TypeScript SDK. `integrator_fee_mint` is the
-newest field: the router on devnet doesn't send it yet. Update your decoder before the router
-is upgraded, because one that expects the old length will miss every new swap.
+newest field, sent since 2026-12-23. Swaps before that have a shorter event, so accept both
+lengths: a decoder that expects the old one misses every new swap.
 
 ## Quoting
 

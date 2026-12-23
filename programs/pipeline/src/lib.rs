@@ -384,11 +384,13 @@ pub mod pipeline {
             remaining: ctx.remaining_accounts,
             input_hook_accounts: args.input_hook_accounts,
         };
+        let integrator = accounts.integrator_fee_account.as_ref().map(|a| a.as_ref());
         let outcome = execute_swap(
             &hop,
             &accounts.market,
             accounts.fee_authority.key,
-            accounts.integrator_fee_account.as_ref().map(|a| a.as_ref()),
+            integrator,
+            integrator_mint(integrator, args.integrator_fee_bps)?,
             &TradeParams {
                 mode: args.mode,
                 amount_in: args.amount_in,
@@ -443,12 +445,12 @@ pub mod pipeline {
         let mut previous: Option<(Pubkey, Pubkey)> = None;
         let mut first: Option<HopOutcome> = None;
         let mut kept = 0;
-        // The integrator's mint until its fee is charged. With no fee to charge, the
-        // account only shows in the first hop's event.
-        let mut integrator_mint = match integrator {
-            Some(account) if args.integrator_fee_bps > 0 => Some(token::mint_of(account)?),
-            _ => None,
-        };
+        // The integrator's mint until its fee is charged. Read once, here: code run by an
+        // earlier hop could change it. As the hops chain, only the first hop's input can
+        // match it, and any later hop's output, so a later hop never pays on top of an
+        // input that was sized without the fee. With no fee to charge, the account only
+        // shows in the first hop's event.
+        let mut unpaid_mint = integrator_mint(integrator, args.integrator_fee_bps)?;
         let mut integrator_fee = 0;
         let clock = Clock::get()?;
 
@@ -492,21 +494,20 @@ pub mod pipeline {
                     psi::fees::amount_for_budget(kept, 0)
                 };
             }
+            let paid_mint = unpaid_mint
+                .take_if(|mint| *mint == hop.input_mint.key() || *mint == hop.output_mint.key());
             let charge_integrator = if args.integrator_fee_bps == 0 {
                 i == 0
-            } else if integrator.is_none() {
-                // Refused by the first hop: there is a rate but no account.
-                true
             } else {
-                integrator_mint
-                    .take_if(|mint| *mint == hop.input_mint.key() || *mint == hop.output_mint.key())
-                    .is_some()
+                // With a rate but no account, the first hop refuses the route.
+                paid_mint.is_some() || integrator.is_none()
             };
             let outcome = execute_swap(
                 &hop,
                 &market,
                 accounts[10].key,
                 if charge_integrator { integrator } else { None },
+                paid_mint,
                 &TradeParams {
                     mode: TradeMode::ExactIn,
                     amount_in,
@@ -528,7 +529,7 @@ pub mod pipeline {
         }
         require!(rest.is_empty(), PipelineError::BadRoute);
         // The integrator's account holds none of the route's mints.
-        require!(integrator_mint.is_none(), PipelineError::BadTokenAccount);
+        require!(unpaid_mint.is_none(), PipelineError::BadTokenAccount);
         require!(
             kept >= args.min_amount_out,
             PipelineError::InsufficientOutput
@@ -784,13 +785,25 @@ fn load_route_market(hop: &HopAccounts, fee_authority: &AccountInfo) -> Result<M
     Ok(market)
 }
 
+/// The mint an integrator's account holds, which is the one they are paid in, or `None`
+/// if there is no fee to pay. Read it before any other program runs: the account's owner
+/// is anyone's code, which could change it. The fee transfer checks the account itself.
+fn integrator_mint(account: Option<&AccountInfo>, fee_bps: u16) -> Result<Option<Pubkey>> {
+    match account {
+        Some(account) if fee_bps > 0 => Ok(Some(token::mint_of(account)?)),
+        _ => Ok(None),
+    }
+}
+
 /// One swap: sends the input, calls the strategy, measures what was spent and received,
-/// and charges the fees. The caller has checked the market against its accounts.
+/// and charges the fees. The caller has checked the market against its accounts, and read
+/// `integrator_mint` before running any other program.
 fn execute_swap<'a, 'info>(
     hop: &HopAccounts<'a, 'info>,
     market: &Market,
     fee_authority: &Pubkey,
     integrator_fee_account: Option<&'a AccountInfo<'info>>,
+    integrator_mint: Option<Pubkey>,
     params: &TradeParams,
 ) -> Result<HopOutcome> {
     let input_mint = hop.input_mint.key();
@@ -851,19 +864,15 @@ fn execute_swap<'a, 'info>(
         fee_payer,
         PipelineError::FeeToTraderInput
     );
-    // The integrator is paid in the mint their account holds: on top of the input, or out
-    // of the output. Decided before the strategy runs, so it can't change the side by
-    // changing an account it controls; the fee transfer checks the mint again.
-    let mut integrator_on_output = false;
+    // The integrator is paid in the mint their account held when the instruction started:
+    // on top of the input, or out of the output. If the account has changed since, paying
+    // a fee to it fails.
+    let integrator_on_output = integrator_mint == Some(output_mint);
+    require!(
+        integrator_on_output || integrator_mint.is_none_or(|mint| mint == input_mint),
+        PipelineError::BadTokenAccount
+    );
     if let Some(integrator_account) = integrator_fee_account {
-        if params.integrator_fee_bps > 0 {
-            let mint = token::mint_of(integrator_account)?;
-            integrator_on_output = mint == output_mint;
-            require!(
-                integrator_on_output || mint == input_mint,
-                PipelineError::BadTokenAccount
-            );
-        }
         let payer = if integrator_on_output {
             hop.trader_output
         } else {

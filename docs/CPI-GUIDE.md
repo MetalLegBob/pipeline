@@ -97,7 +97,9 @@ SOL. So:
 An integrator fee is separate: it is paid in the mint its account holds, on top of
 `amount_in` for the input mint or out of what arrived for the output mint. If your program's
 caller chooses the integrator account, they choose that side too. `min_amount_out` still
-bounds what you keep, but read the results with the `_with_integrator` methods below.
+bounds what you keep, but read the results with the `_with_integrator` methods below. A
+program written before the output side existed should check that account's mint, or refuse
+the account: `kept()` alone would count the integrator's fee as yours.
 
 Off-chain, `pipeline_client::FeeSide::of(&market, &output_mint)` and the SDK pick the side.
 On-chain, `pipeline_cpi::read_market(market)?.fee_side(output_mint)` reads it from the

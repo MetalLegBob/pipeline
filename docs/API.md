@@ -140,9 +140,7 @@ One quote may load at most 8 MiB of account data (the market's accounts plus the
 - `integrator_fee_account` (optional): your token account in the input or the output mint;
 - `wrap_sol` (default `true`).
 
-You are paid in the mint your account holds: on top of what the trader sends for the input mint, or out of what they receive for the output mint. The API reads the mint from the account. A quote has no account to read, so give it `integrator_fee_mint` (the input mint by default); `integrator_fee_mint` in the response is the side used. When both your fee and Pipeline's are in the output, the trader can sell their whole balance: send it as `amount`.
-
-> **Not live on devnet yet.** Until the router is upgraded, it refuses an integrator account in the output mint.
+You are paid in the mint your account holds: on top of what the trader sends for the input mint, or out of what they receive for the output mint. The API reads the mint from the account. A quote has no account to read, so give it `integrator_fee_mint` (the input mint by default); `integrator_fee_mint` in the response is the side used. When both your fee and Pipeline's are in the output, the trader can sell their whole balance: send it as `amount`. Use an associated token account, whose address fixes its mint.
 
 To charge an integrator fee, send `integrator_fee_bps` (a quote parameter, the rate in basis points, on top of Pipeline's fee) together with `integrator_fee_account`. One without the other is refused with 400: an account with no rate would earn nothing, and a rate with no account builds a swap the router refuses. An account with `integrator_fee_bps: 0` is allowed and charges nothing.
 
