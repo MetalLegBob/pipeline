@@ -41,17 +41,36 @@ pub struct SwapEvent {
     /// Input the swap is charged for, excluding fees: the trader's net spend, or what
     /// the market's input vault kept if that is more, at most `amount_in`.
     pub net_sent: u64,
-    /// Output that arrived in the trader's output account. When the fee is taken in the
-    /// output (`fee_mint == output_mint`), the trader keeps `received - pipeline_fee`.
+    /// Output that arrived in the trader's output account, before any fee taken from it.
+    /// The trader keeps [`SwapEvent::kept`].
     pub received: u64,
     pub pipeline_fee: u64,
     pub integrator: Option<Pubkey>,
+    /// In `integrator_fee_mint`.
     pub integrator_fee: u64,
     pub slot: u64,
     pub unix_timestamp: i64,
     /// The mint `pipeline_fee` was taken in: the input mint, or the output mint when it is
     /// the market's fee mint.
     pub fee_mint: Pubkey,
+    /// The mint `integrator_fee` was taken in: the output mint when the integrator's
+    /// account holds it, and the input mint otherwise (also when there is no fee).
+    pub integrator_fee_mint: Pubkey,
+}
+
+impl SwapEvent {
+    /// What the trader kept of `received`, after the fees taken in the output.
+    pub fn kept(&self) -> u64 {
+        self.received
+            .saturating_sub(self.fees_in(&self.output_mint))
+    }
+
+    /// The fees the trader paid in `mint`, Pipeline's and the integrator's.
+    pub fn fees_in(&self, mint: &Pubkey) -> u64 {
+        let paid = |fee: u64, fee_mint: &Pubkey| if fee_mint == mint { fee } else { 0 };
+        paid(self.pipeline_fee, &self.fee_mint)
+            .saturating_add(paid(self.integrator_fee, &self.integrator_fee_mint))
+    }
 }
 
 /// A `SwapEvent` as routers before the fee mint emitted it: no `fee_mint`, because the
@@ -90,15 +109,35 @@ impl From<SwapEventV1> for SwapEvent {
             slot: v1.slot,
             unix_timestamp: v1.unix_timestamp,
             fee_mint: v1.input_mint,
+            integrator_fee_mint: v1.input_mint,
         }
     }
 }
 
-/// Decodes a swap event body in the current layout, or in the layout before the fee mint
-/// (its fee is in the input mint), so indexers can read a router's whole history.
+/// A `SwapEvent` as routers before the integrator's fee mint emitted it: no
+/// `integrator_fee_mint`, because that fee was always taken in the input.
+#[derive(BorshDeserialize)]
+struct SwapEventV2 {
+    v1: SwapEventV1,
+    fee_mint: Pubkey,
+}
+
+impl From<SwapEventV2> for SwapEvent {
+    fn from(v2: SwapEventV2) -> Self {
+        SwapEvent {
+            fee_mint: v2.fee_mint,
+            ..SwapEvent::from(v2.v1)
+        }
+    }
+}
+
+/// Decodes a swap event body in the current layout or either earlier one (before the
+/// integrator's fee mint, and before Pipeline's), so indexers can read a router's whole
+/// history. Each layout only adds a field at the end, so exactly one of them fits.
 fn decode_swap(body: &[u8]) -> Option<SwapEvent> {
     SwapEvent::try_from_slice(body)
         .ok()
+        .or_else(|| SwapEventV2::try_from_slice(body).ok().map(SwapEvent::from))
         .or_else(|| SwapEventV1::try_from_slice(body).ok().map(SwapEvent::from))
 }
 
@@ -225,9 +264,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn decodes_swap_events_from_before_the_fee_mint() {
-        let event = SwapEvent {
+    fn swap_event() -> SwapEvent {
+        SwapEvent {
             market: Pubkey::new_from_array([1; 32]),
             strategy: Pubkey::new_from_array([2; 32]),
             trader: Pubkey::new_from_array([3; 32]),
@@ -237,26 +275,70 @@ mod tests {
             net_sent: 1_000,
             received: 990,
             pipeline_fee: 3,
-            integrator: None,
-            integrator_fee: 0,
+            integrator: Some(Pubkey::new_from_array([6; 32])),
+            integrator_fee: 10,
             slot: 7,
             unix_timestamp: 8,
             fee_mint: Pubkey::new_from_array([5; 32]),
+            integrator_fee_mint: Pubkey::new_from_array([5; 32]),
+        }
+    }
+
+    /// Every layout the router has emitted decodes, with the fee mints the later fields
+    /// would have said: both fees were in the input before their field existed. With and
+    /// without an integrator, since the option changes the length.
+    #[test]
+    fn decodes_swap_events_in_every_layout() {
+        for integrator in [None, Some(Pubkey::new_from_array([6; 32]))] {
+            let event = SwapEvent {
+                integrator,
+                ..swap_event()
+            };
+            let body = borsh::to_vec(&event).unwrap();
+            let decoded = |body: &[u8]| {
+                let mut data = EVENT_IX_TAG.to_vec();
+                data.extend_from_slice(&discriminator::SWAP);
+                data.extend_from_slice(body);
+                decode(&data)
+            };
+            assert_eq!(decoded(&body), Some(PipelineEvent::Swap(event.clone())));
+            let v2 = SwapEvent {
+                integrator_fee_mint: event.input_mint,
+                ..event.clone()
+            };
+            assert_eq!(
+                decoded(&body[..body.len() - 32]),
+                Some(PipelineEvent::Swap(v2.clone()))
+            );
+            let v1 = SwapEvent {
+                fee_mint: event.input_mint,
+                ..v2
+            };
+            assert_eq!(
+                decoded(&body[..body.len() - 64]),
+                Some(PipelineEvent::Swap(v1))
+            );
+            assert_eq!(decoded(&body[..body.len() - 1]), None);
+        }
+    }
+
+    #[test]
+    fn kept_is_net_of_the_fees_taken_in_the_output() {
+        let both = swap_event();
+        assert_eq!(both.kept(), 990 - 3 - 10);
+        assert_eq!(both.fees_in(&both.input_mint), 0);
+        let pipeline_only = SwapEvent {
+            integrator_fee_mint: both.input_mint,
+            ..both.clone()
         };
-        let mut data = EVENT_IX_TAG.to_vec();
-        data.extend_from_slice(&discriminator::SWAP);
-        let body = borsh::to_vec(&event).unwrap();
-        let mut current = data.clone();
-        current.extend_from_slice(&body);
-        assert_eq!(decode(&current), Some(PipelineEvent::Swap(event.clone())));
-        // The old layout is the same without the trailing fee mint, which was the input.
-        let mut old = data;
-        old.extend_from_slice(&body[..body.len() - 32]);
-        let expected = SwapEvent {
-            fee_mint: event.input_mint,
-            ..event
+        assert_eq!(pipeline_only.kept(), 990 - 3);
+        assert_eq!(pipeline_only.fees_in(&both.input_mint), 10);
+        let neither = SwapEvent {
+            fee_mint: both.input_mint,
+            ..pipeline_only
         };
-        assert_eq!(decode(&old), Some(PipelineEvent::Swap(expected)));
+        assert_eq!(neither.kept(), 990);
+        assert_eq!(neither.fees_in(&both.input_mint), 13);
     }
 
     #[test]

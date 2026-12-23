@@ -107,12 +107,30 @@ With the fee in the output, `received` is what arrives, the trader keeps
 `keptAfterOutputFee(received)`, and `minAmountOut` applies to what they keep. For an
 exact-out trade, ask the strategy for `receivedForKept(wanted)`.
 
+#### Which side pays your fee
+
+You choose, by the account you pass as `integratorFeeAccount`: one in the input mint is paid
+on top of the input, one in the output mint out of what the trader receives. (Not live on
+devnet yet: until the router is upgraded, it refuses an account in the output mint.) To sell a
+whole balance, size the input with both sides:
+
+```ts
+import { amountForInputBudget, feeSideOf, integratorFeeSide } from '@pipeline-sol/sdk';
+
+const sides = {
+    pipeline: feeSideOf(market, outputMint),
+    integrator: integratorFeeSide(feeAccountMint, outputMint),
+};
+// All of it when both are 'output'; otherwise what leaves room for the fees on the input.
+const amountIn = amountForInputBudget(balance, 50, sides);
+```
+
 ### Route through several markets
 
 `route` runs up to four exact-in hops in one instruction. Each hop's input account and mint
 are the previous hop's output; later hops spend what the previous one left the trader.
 `minAmountOut` applies to what the trader keeps from the last hop, and an integrator fee is
-charged once, on the first hop's input.
+charged once, at the first hop that trades the mint the integrator's account holds.
 
 ```ts
 import { route } from '@pipeline-sol/sdk';
@@ -230,6 +248,7 @@ ceilBps(10_000n, 50n); // 50n
 maxTotalSpend(1_000_000n, 50); // 1_007_500n, or null on u64 overflow
 amountForBudget(1_007_500n, 50); // 1_000_000n
 receivedForKept(1_000n); // 1_003n: the least arrival that leaves 1,000 after an output-side fee
+// `maxInputSpend`, `amountForInputBudget` and `receivedForKept` also take each fee's side.
 ```
 
 ### Show and filter on trust facts
@@ -285,17 +304,17 @@ section is valid, with a warning, and the section is ignored.
 
 ## Contents
 
-| Module         | What it provides                                                                                                                                                                                                                                                                                          |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `constants`    | Program addresses, seeds, discriminators, `PIPELINE_FEE_BPS`, trade account positions                                                                                                                                                                                                                     |
-| `pda`          | `configPda`, `strategyPda`, `marketPda`, `feeAuthorityPda`, `feeAccountPda`, `registerPda`, `eventAuthorityPda`, `lookupTableRecordPda`, `programDataPda`, `associatedTokenAddress`                                                                                                                       |
-| `codecs`       | Borsh codecs for strategy wire types, router arguments, `SwapResult`, `RouteResult` and router accounts (`decodeConfig`, `decodeStrategy`, `decodeMarket`, `decodeMarketLookupTable` check the Anchor discriminator); `encodeMarketInfo` / `decodeMarketInfo` with the optional fee mint; `marketFeeMint` |
-| `instructions` | `initializeConfig`, `updateConfig`, `registerStrategy`, `updateMetadata`, `createMarket`, `registerExistingMarket`, `initFeeAccount`, `swap`, `route`, `recordLookupTable`, `createMarketLookupTable`, `sweepFees`; `feeSideOf`, `feeSideByDefault`, `swapFeeAccount`, `lookupTableAddresses`             |
-| `fees`         | `ceilBps`, `pipelineFee`, `maxTotalSpend`, `amountForBudget`, `receivedForKept`, `keptAfterOutputFee`                                                                                                                                                                                                     |
-| `events`       | `decodeEvent`, `encodeEvent`, `extractEvents`, `extractEventsFromInnerInstructions`                                                                                                                                                                                                                       |
-| `discovery`    | `fetchMarkets`, `fetchStrategies` (`getProgramAccounts` filtered by discriminator)                                                                                                                                                                                                                        |
-| `quote`        | `quoteStrategy`, `resolveAccounts` (RPC simulation), and the instructions they simulate                                                                                                                                                                                                                   |
-| `listing`      | `registerAndListMarketInstructions`, `createAndListMarketInstructions` (record a market, then `init_fee_account` per mint)                                                                                                                                                                                |
-| `metadata`     | Strategy metadata v1 (`schema/strategy-metadata.v1.json`): `parseStrategyMetadata`, `fetchStrategyMetadata` (https, ipfs, ar; size limit and timeout), `parseAccountSource`                                                                                                                               |
-| `forms`        | `resolveInit`, `buildCreateMarketFromMetadata`, `buildSeedData`, `resolveSeedAccounts`, `encodeArg`: instructions from metadata `init` and `seed`                                                                                                                                                         |
-| `inspect`      | `inspectProgram`, `fetchVerifiedBuild`, `inspectMint`, `inspectStrategy`, `inspectMarket`, `FLAG_DESCRIPTIONS`, `filterMarkets`: trust facts and filter flags, no judgements                                                                                                                              |
+| Module         | What it provides                                                                                                                                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `constants`    | Program addresses, seeds, discriminators, `PIPELINE_FEE_BPS`, trade account positions                                                                                                                                                                                                                              |
+| `pda`          | `configPda`, `strategyPda`, `marketPda`, `feeAuthorityPda`, `feeAccountPda`, `registerPda`, `eventAuthorityPda`, `lookupTableRecordPda`, `programDataPda`, `associatedTokenAddress`                                                                                                                                |
+| `codecs`       | Borsh codecs for strategy wire types, router arguments, `SwapResult`, `RouteResult` and router accounts (`decodeConfig`, `decodeStrategy`, `decodeMarket`, `decodeMarketLookupTable` check the Anchor discriminator); `encodeMarketInfo` / `decodeMarketInfo` with the optional fee mint; `marketFeeMint`          |
+| `instructions` | `initializeConfig`, `updateConfig`, `registerStrategy`, `updateMetadata`, `createMarket`, `registerExistingMarket`, `initFeeAccount`, `swap`, `route`, `recordLookupTable`, `createMarketLookupTable`, `sweepFees`; `feeSideOf`, `feeSideByDefault`, `integratorFeeSide`, `swapFeeAccount`, `lookupTableAddresses` |
+| `fees`         | `ceilBps`, `pipelineFee`, `maxInputSpend`, `amountForInputBudget`, `maxTotalSpend`, `amountForBudget`, `receivedForKept`, `keptAfterOutputFee`                                                                                                                                                                     |
+| `events`       | `decodeEvent`, `swapEventKept`, `encodeEvent`, `extractEvents`, `extractEventsFromInnerInstructions`                                                                                                                                                                                                               |
+| `discovery`    | `fetchMarkets`, `fetchStrategies` (`getProgramAccounts` filtered by discriminator)                                                                                                                                                                                                                                 |
+| `quote`        | `quoteStrategy`, `resolveAccounts` (RPC simulation), and the instructions they simulate                                                                                                                                                                                                                            |
+| `listing`      | `registerAndListMarketInstructions`, `createAndListMarketInstructions` (record a market, then `init_fee_account` per mint)                                                                                                                                                                                         |
+| `metadata`     | Strategy metadata v1 (`schema/strategy-metadata.v1.json`): `parseStrategyMetadata`, `fetchStrategyMetadata` (https, ipfs, ar; size limit and timeout), `parseAccountSource`                                                                                                                                        |
+| `forms`        | `resolveInit`, `buildCreateMarketFromMetadata`, `buildSeedData`, `resolveSeedAccounts`, `encodeArg`: instructions from metadata `init` and `seed`                                                                                                                                                                  |
+| `inspect`      | `inspectProgram`, `fetchVerifiedBuild`, `inspectMint`, `inspectStrategy`, `inspectMarket`, `FLAG_DESCRIPTIONS`, `filterMarkets`: trust facts and filter flags, no judgements                                                                                                                                       |

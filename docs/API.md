@@ -30,18 +30,18 @@ Going over a limit returns `429` with a `retry-after` header.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /health` | Router address, `cluster`, the cluster's finalized slot, the slot and time of the last indexed router transaction, ingest status, and `checks` (the checker's settings and counts of runs, failed runs and errors, and the RPC requests and time runs take) |
+| `GET /health` | Router address, `cluster`, the cluster's finalized slot, the slot and time of the last indexed router transaction, `ingest` (whether the live stream is healthy, how far behind it is, and when polling last ran), and `checks` (the checker's settings and counts of runs, failed runs and errors, and the RPC requests and time runs take) |
 | `GET /v1/flags` | Every trust flag with its meaning (see [Trust facts and flags](#trust-facts-and-flags)) |
 | `GET /v1/strategies?exclude=&require=` | Registered strategies: program ID, metadata URL, fetched metadata and its status, listing fee paid, registration time, market count, upgrade authority (`upgradeable: false` means frozen), last deploy slot, program facts, code hash, verified-build record and `flags`. `exclude` and `require` filter on flags as for markets |
 | `GET /v1/strategies/{program}` | One strategy |
 | `GET /v1/markets?mint=&strategy=&sort=&limit=&offset=&exclude=&require=` | Markets, each with its strategy, mints, vaults, vault balances, `flags`, `checks` (see [Hosted checks](#hosted-checks)) and `graduation` (see [Graduation](#graduation)). Every mint lists its decimals, token program, mint and freeze authorities, supply, Token-2022 extensions and flags. Each market also has 24-hour stats: trade count, volume per input mint and last trade time. `sort` is `trades_24h` (default) or `newest`. `limit` is at most 500. `exclude` and `require` are comma-separated flags: only markets with none of the `exclude` flags and all of the `require` flags are listed. Unknown flags are refused with 400, listing the valid ones |
 | `GET /v1/markets/{market}` | One market, with its strategy, fee authority and fee accounts |
 | `GET /v1/markets/{market}/checks` | The market's hosted checks status and its latest full `pipeline-check` report (see [Hosted checks](#hosted-checks)) |
-| `GET /v1/markets/{market}/trades?before_slot=&limit=` | Swaps, newest first (`limit` at most 1000). To page back, pass the oldest `slot` you have as `before_slot` |
+| `GET /v1/markets/{market}/trades?before_slot=&limit=` | Swaps, newest first (`limit` at most 1000), each with its amounts, both fees and the mint each was taken in (`fee_mint`, `integrator_fee_mint`). To page back, pass the oldest `slot` you have as `before_slot` |
 | `GET /v1/traders/{address}/trades?before_slot=&limit=` | One trader's swaps on every market, newest first, each with its `market`. Paged like market trades |
 | `GET /v1/markets/{market}/candles?interval=&from=&to=&base=&quote=` | OHLCV candles built from swaps. Intervals are `1m`, `5m`, `15m`, `1h` (default), `4h` and `1d`. The default range is the last 500 intervals, and the most is 5000. Prices are in `quote` per `base`, after decimals. `base` defaults to the market's first mint, and `quote` to the other mint of a two-mint market |
 | `GET /v1/mints/{mint}` | A mint's details, facts and flags, and the markets that trade it |
-| `GET /v1/quote?market=&input_mint=&output_mint=&amount=&mode=&trader=&integrator_fee_bps=` | A quote (see below) |
+| `GET /v1/quote?market=&input_mint=&output_mint=&amount=&mode=&trader=&integrator_fee_bps=&integrator_fee_mint=` | A quote (see below) |
 | `POST /v1/swap-transaction` | An unsigned swap transaction (see below) |
 | `WS /v1/stream?types=&markets=&mints=` | Live events (see below) |
 
@@ -64,7 +64,7 @@ For example, `/v1/markets?exclude=permanent-delegate,freeze-authority` lists mar
 
 The API runs [`pipeline-check`](https://github.com/MetalLegBob/pipeline/tree/main/crates/pipeline-check) on every market. Each run clones the market from the cluster with read-only RPC calls into a local VM and quotes and trades it through the real router, exactly as `pipeline-check --url <cluster> --market <market>` does. Nothing is ever sent to the cluster. The results are a published signal, never an admission gate.
 
-- **When:** as soon as a market is indexed; as soon as its strategy is upgraded (the API watches every strategy's ProgramData account, so within seconds); and then every 15 minutes, spread evenly over the interval. At most two run at once.
+- **When:** about 30 seconds after a market is created (its creator often adds fee accounts or liquidity in the next transaction, so an immediate run would warn about things seconds from existing); as soon as its strategy is upgraded (the API watches every strategy's ProgramData account, so within seconds); and then every 15 minutes, spread evenly over the interval. At most two run at once.
 - **Status.** Each market has a `checks` object and exactly one of three flags:
 
   | `status` | Flag | When |
@@ -102,7 +102,7 @@ Amounts are strings. `graduation` updates as the market-state account changes; `
 
 `mode` is `exact_in` (the default) or `exact_out`.
 
-- **Exact-in:** `amount` is what the trader sends to the strategy. Pipeline's fee and any integrator fee come on top.
+- **Exact-in:** `amount` is what the trader sends to the strategy. The fees taken in the input mint come on top.
 - **Exact-out:** `amount` is what you want to receive.
 
 The API loads the strategy's deployed program, fetches the market's current accounts plus any accounts the strategy asks for, and runs the strategy's quote at the cluster's current slot. Results match the chain exactly when the state hasn't changed: on devnet, a 2,000,000-unit swap was quoted at 3,987,840 out and received 3,987,840.
@@ -115,7 +115,9 @@ One quote may load at most 8 MiB of account data (the market's accounts plus the
   "amount_in": "2000000",
   "net_sent": "2000000",
   "pipeline_fee": "5000",
+  "fee_mint": "4uwo…",
   "integrator_fee": "0",
+  "integrator_fee_mint": "4uwo…",
   "total_spend": "2005000",
   "amount_out": "3987840",
   "strategy_amount_out": "3987840",
@@ -125,6 +127,8 @@ One quote may load at most 8 MiB of account data (the market's accounts plus the
 }
 ```
 
+`fee_mint` is the mint Pipeline's fee is taken in, and `amount_out` is what the trader keeps after every fee taken in the output (`strategy_amount_out` is before them).
+
 `strategy_accounts` are the extra accounts the swap needs, in order. With them and the SDK, a client can build the swap itself.
 
 ### Swap transactions
@@ -133,36 +137,40 @@ One quote may load at most 8 MiB of account data (the market's accounts plus the
 
 - `trader` (required);
 - `slippage_bps` (default 50, which is 0.5%);
-- `integrator_fee_account` (optional): your token account in the input mint;
+- `integrator_fee_account` (optional): your token account in the input or the output mint;
 - `wrap_sol` (default `true`).
+
+You are paid in the mint your account holds: on top of what the trader sends for the input mint, or out of what they receive for the output mint. The API reads the mint from the account. A quote has no account to read, so give it `integrator_fee_mint` (the input mint by default); `integrator_fee_mint` in the response is the side used. When both your fee and Pipeline's are in the output, the trader can sell their whole balance: send it as `amount`.
+
+> **Not live on devnet yet.** Until the router is upgraded, it refuses an integrator account in the output mint.
 
 To charge an integrator fee, send `integrator_fee_bps` (a quote parameter, the rate in basis points, on top of Pipeline's fee) together with `integrator_fee_account`. One without the other is refused with 400: an account with no rate would earn nothing, and a rate with no account builds a swap the router refuses. An account with `integrator_fee_bps: 0` is allowed and charges nothing.
 
-It returns the quote, `min_amount_out`, the individual `instructions`, and `transaction`. That is an unsigned legacy transaction in base64 with a recent blockhash, paid for by the trader. The trader signs it and sends it. The transaction does the following, in order:
+It returns the quote, `min_amount_out`, `max_total_spend`, `compute_unit_limit`, `simulated_compute_units`, `simulation_error`, the individual `instructions`, `transaction`, `version` and `lookup_table`. `max_total_spend` is the most the transaction can take from the trader's input account: what it sends (for exact-out, the quote's input plus the slippage tolerance) and the fees on all of it; the quote's `total_spend` is what the quote expects it to take. `transaction` is an unsigned transaction in base64 with a recent blockhash, paid for by the trader. The trader signs it and sends it. It is a legacy transaction when one fits in 1,232 bytes (`version: "legacy"`), and otherwise a v0 transaction that loads addresses from the market's recorded lookup table (`version: "v0"`, with `lookup_table` set). A swap too large for a legacy transaction on a market without a lookup table is refused with 422. The transaction does the following, in order:
 
-1. Creates the trader's output token account, if it doesn't exist yet.
-2. **If the input is SOL:** wraps enough of the trader's SOL to cover the most the swap can spend, including fees.
-3. Creates the market's Pipeline fee account for the input mint, if it doesn't exist yet.
-4. Swaps. For exact-in, the minimum received is the quote less the slippage tolerance. For exact-out, the maximum spend is the quote plus the slippage tolerance, and the strategy refunds anything unused.
-5. **If SOL is on either side:** closes the temporary wrapped-SOL account. Any refund and all SOL output come back as plain SOL.
+1. Sets a compute-unit limit (`SetComputeUnitLimit`, the first of `instructions`; an integrator adding its own compute-budget instructions must drop this one). The API simulates the transaction once (`simulateTransaction`, without signature checks, with a fresh blockhash, at most 2 seconds) at the 1,400,000 maximum and sets the limit to the units it used plus a fifth and 50,000, never below the strategy's quoted units plus 200,000 (`simulated_compute_units` is what it used). If it can't be simulated (the trader can't afford it yet, say), `simulated_compute_units` is `null`, `simulation_error` says why, and the limit is estimated: the strategy's quoted units, 200,000 for the rest of the swap, and for each hooked transfer 60,000 plus 5,000 per entry on its mint's list, never below what the runtime would give the transaction without asking (200,000 per instruction, 3,000 for System and Compute Budget instructions). Either way at most 1,400,000. The instruction takes about 40 bytes, so when the runtime's default covers the swap and the transaction would only fit with the lookup table, or not at all, with it, it is left out; `compute_unit_limit` is then that default, and otherwise the limit set. When the swap fits only without the instruction, it is simulated that way, under the default: if that runs, it is sent so; if it runs out of compute, the request fails (422), since the swap needs more than the default and can't carry a limit.
+2. Creates the trader's output token account, if it doesn't exist yet.
+3. **If the input is SOL:** wraps enough of the trader's SOL to cover the most the swap can spend, including fees.
+4. Creates the market's Pipeline fee account for the mint the fee is taken in, if it doesn't exist yet.
+5. Swaps. For exact-in, the minimum received is the quote less the slippage tolerance. For exact-out, the maximum spend is the quote plus the slippage tolerance, and the strategy refunds anything unused.
+6. **If SOL is on either side:** closes the temporary wrapped-SOL account. Any refund and all SOL output come back as plain SOL.
 
 So traders only ever deal in SOL, never wrapped SOL. Closing the account also unwraps any wrapped SOL the trader already held in it. To trade from an existing wrapped-SOL balance instead, pass `wrap_sol: false`.
 
-There are two limits in this version:
+**Transfer hooks.** The API resolves the hook accounts of both mints from each hook's extra-account-meta list, for every transfer the swap makes: the trade, the strategy's refund of unused input (exact-out swaps, which send room for slippage, and any exact-in quote where the strategy keeps less than it is sent), and the fees taken in the input mint go in the swap's input hook accounts, and the strategy's payout (and the fees taken in the output) go after the strategy's accounts, which the strategy passes on to its transfer. Fees of 0 aren't transferred, so they aren't resolved; an integrator account given with no integrator fee needn't exist. The payout is resolved even when the quote expects 0, since a strategy may still make it and Token-2022 calls the hook for any amount. Entries that read an account the transaction creates (the trader's output account, a new fee account) resolve against that account as the associated token program will create it, Token-2022 extensions included. Three things are best guesses: the payout and the refund are assumed to come from the market's vaults with the vault's owner as authority, the refund is assumed to be what is sent less the quote's `net_sent` (off by the transfer fee for an input mint that has one), and entries seeded by an amount use the quote's amounts. A hook keyed on anything else needs its accounts listed by the strategy. Resolving one swap reads at most 64 accounts (the same limit as `pipeline-check`), only their first 512 bytes (all a list can read) except the validation accounts, which may hold at most 64 KiB, derives each PDA once, and must finish within 5 seconds; a hook list the resolver can't follow (more than 15 PDA seeds, a seed over 32 bytes, reads past an account's end, more than 250 entries) fails the request with an error. A mint whose hook has no validation account, or nothing but lamports at its address, needs only the hook program, as Token-2022 then calls the hook with only the transfer's accounts.
 
-- For tokens other than SOL, the trader must already hold the input token in their associated token account.
-- Input mints with transfer hooks are refused, because the hook's accounts must be resolved by the client. Build those swaps with the SDK.
+For tokens other than SOL, the trader must already hold the input token in their associated token account.
 
 Amounts so large that the most the swap can spend, with slippage and fees, does not fit in a u64 are refused with 422.
 
-The same transaction builder is available to Rust clients as `pipeline_client::wallet::swap_with_setup`.
+The same transaction builder is available to Rust clients as `pipeline_client::wallet::swap_with_setup_sides` (`swap_with_setup` for a market with the default fee mint and an integrator paid on the input).
 
 
 ### Live stream
 
 Connect a WebSocket to `/v1/stream`. Each message is a JSON object with a `type`:
 
-- `swap`: market, trader, mints, `net_sent`, `received`, fees, signature, slot and block time.
+- `swap`: market, trader, mints, `net_sent`, `received`, `pipeline_fee` and its `fee_mint`, `integrator_fee` and its `integrator_fee_mint`, signature, slot and block time.
 - `market_created`: market, strategy and mints.
 - `strategy_registered`: strategy.
 - `lagged`: you were too slow and missed `missed` events. Re-read the REST endpoints to catch up.
@@ -177,6 +185,6 @@ For example, `/v1/stream?types=swap&mints=<mint>` streams every trade of a token
 
 ## Freshness
 
-New router transactions are indexed within about a second of finality. Vault balances and mint facts update as the accounts change, and strategy upgrades are seen within seconds; strategy metadata and conformance reports are fetched every hour (every 5 minutes while unreachable, and soon after the URI changes). Hosted checks run when a market is created, when its strategy is upgraded, and every 15 minutes.
+New router transactions are indexed within about a second of finality. Vault balances and mint facts update as the accounts change, and strategy upgrades are seen within seconds; strategy metadata and conformance reports are fetched every hour (every 5 minutes while unreachable, and soon after the URI changes). Hosted checks run about 30 seconds after a market is created, when its strategy is upgraded, and every 15 minutes.
 
 Metadata is fetched over https only (`ipfs://` and `ar://` through public gateways), with a 64 KiB cap and a timeout, and only from public internet addresses. It is shown as published, unvetted.

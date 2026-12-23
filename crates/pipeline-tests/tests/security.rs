@@ -518,6 +518,7 @@ fn quoter_follows_transfer_fee_changes_by_epoch() {
         amount: 1_000_000,
         trader: None,
         integrator_fee_bps: 0,
+        integrator_side: client::FeeSide::Input,
         extra: vec![],
     };
     let quote = quoter

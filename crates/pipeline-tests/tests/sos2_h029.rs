@@ -56,6 +56,7 @@ fn forged_swap_event_data() -> Vec<u8> {
         slot: 1,
         unix_timestamp: 1,
         fee_mint: Pubkey::new_unique(),
+        integrator_fee_mint: Pubkey::new_unique(),
     };
     let mut data = EVENT_IX_TAG.to_vec();
     data.extend_from_slice(&discriminator::SWAP);

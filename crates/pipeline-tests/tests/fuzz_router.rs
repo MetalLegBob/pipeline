@@ -33,11 +33,12 @@
 //!   lost during the call, what the input vault kept))`, rebuilt from balances; every
 //!   swap pays `ceil(net_sent × 25 / 10,000)`, or `ceil(received × 25 / 10,000)` out of
 //!   the output when the output is the market's fee mint, into the market's own fee
-//!   account for that mint, and the integrator's rate on `net_sent`;
+//!   account for that mint, and the integrator's rate on `net_sent`, or on `received` out
+//!   of the output when the integrator's account holds the output mint;
 //! - every market's fee mint is the strategy's declaration, else wrapped SOL if it
 //!   trades it, else none;
-//! - the trader's output account never falls and keeps `received` (less an output-side
-//!   fee) `≥ min_amount_out`, and the event and the return data report what really
+//! - the trader's output account never falls and keeps `received` (less the output-side
+//!   fees) `≥ min_amount_out`, and the event and the return data report what really
 //!   moved;
 //! - fee accounts lose tokens only to a sweep, and only into the treasury;
 //! - router accounts change only through their instructions: markets never, the config
@@ -47,7 +48,8 @@
 //! - a route's hops each emit a swap event charged like a single swap on the side the
 //!   market's record says; hop 1 sends `amount_in`, and each later hop sends what the
 //!   previous one left the trader (all of it when its own fee is on the output, else the
-//!   most that fits with its fee); the integrator fee is charged once, on hop 1's input;
+//!   most that fits with its fee); the integrator fee is charged once, by the first hop
+//!   that trades the mint the integrator's account holds, on that side of it;
 //!   what the trader keeps from the last hop is at least the minimum, and the return data
 //!   reports it; the trader's own balances of intermediate tokens never fall; a route of
 //!   honest strategies moves exactly what its events say, nothing else, and conserves
@@ -1291,7 +1293,9 @@ impl World {
         };
         let integrator_fee_account = match tape.u8() % 16 {
             0..=9 if integrator_fee_bps == 0 => None,
-            0..=11 => Some(self.integrator_accounts[in_mint]),
+            0..=4 | 10 => Some(self.integrator_accounts[in_mint]),
+            5..=9 | 11 => Some(self.integrator_accounts[out_mint]),
+            14 => Some(self.trader_accounts[t][out_mint]),
             12 => Some(self.trader_accounts[t][in_mint]),
             13 => Some(pda::fee_account(
                 &market.market,
@@ -1490,7 +1494,7 @@ impl World {
     /// A route: a walk of two to four hops over the world's markets through the trader's
     /// own accounts, or, a quarter of the time, a route broken on purpose.
     fn gen_route(&self, tape: &mut Tape) -> Step {
-        const BREAKS: [&str; 12] = [
+        const BREAKS: [&str; 13] = [
             "input account off the chain",
             "input mint off the chain",
             "wrong fee account",
@@ -1499,7 +1503,8 @@ impl World {
             "no hops",
             "hop account counts",
             "extra or missing account",
-            "integrator is the input",
+            "integrator is the trader",
+            "integrator off the route",
             "wrong input vault",
             "same mint in and out",
             "integrator fee without account",
@@ -1538,12 +1543,17 @@ impl World {
             current = market.mints[output];
         }
 
+        // The integrator is paid in any mint the route trades.
+        let route_mints: Vec<usize> = std::iter::once(start)
+            .chain(hop_mints.iter().map(|(m, _, output)| m.mints[*output]))
+            .collect();
+        let paid_in = tape.pick(&route_mints);
         let (mut integrator, mut bps) = match tape.u8() % 8 {
             0..=3 => (None, 0),
-            4 => (Some(self.integrator_accounts[start]), 0),
-            5 | 6 => (Some(self.integrator_accounts[start]), tape.u16() % 500),
+            4 => (Some(self.integrator_accounts[paid_in]), 0),
+            5 | 6 => (Some(self.integrator_accounts[paid_in]), tape.u16() % 500),
             _ => (
-                Some(self.integrator_accounts[start]),
+                Some(self.integrator_accounts[paid_in]),
                 1 + tape.u16() % 10_000,
             ),
         };
@@ -1558,7 +1568,8 @@ impl World {
             .is_some_and(|s| s.fee_side == client::FeeSide::Input);
         // The most hop 1 can send with its fees still within the trader's balance.
         let affordable = most_within(balance, |a| {
-            a as u128 + if input_fee { ceil_bps(a, 25) } else { 0 } + ceil_bps(a, bps as u64)
+            let integrator_bps = if paid_in == start { bps as u64 } else { 0 };
+            a as u128 + if input_fee { ceil_bps(a, 25) } else { 0 } + ceil_bps(a, integrator_bps)
         });
         let amount_in = match tape.u8() % 10 {
             0 => 1 + tape.u8() as u64 % 4,
@@ -1609,7 +1620,19 @@ impl World {
                     .collect();
                 specs[k].accounts.input_vault = tape.pick(&others);
             }
-            Some("integrator is the input") => integrator = Some(self.trader_accounts[t][start]),
+            Some("integrator is the trader") => {
+                integrator = Some(self.trader_accounts[t][paid_in]);
+                bps = 1 + tape.u16() % 500;
+            }
+            Some("integrator off the route") => {
+                // The trader's wallet, which holds no mint, when the route trades them all.
+                integrator = Some(
+                    (0..self.mints.len())
+                        .find(|m| !route_mints.contains(m))
+                        .map_or(trader, |m| self.integrator_accounts[m]),
+                );
+                bps = 1 + tape.u16() % 500;
+            }
             Some("integrator fee without account") => {
                 integrator = None;
                 bps = 1 + tape.u16() % 500;
@@ -2853,19 +2876,38 @@ fn check_success(
                         event.pipeline_fee
                     ));
                 }
-                if event.integrator_fee as u128
-                    != ceil_bps(event.net_sent, args.integrator_fee_bps as u64)
+                // The integrator is paid in the output when their account holds that mint.
+                let integrator_on_output = args.integrator_fee_bps > 0
+                    && integrator.and_then(|key| held_mint(before, &key))
+                        == Some(event.output_mint);
+                let (integrator_mint, integrator_base) = if integrator_on_output {
+                    (event.output_mint, event.received)
+                } else {
+                    (event.input_mint, event.net_sent)
+                };
+                if event.integrator_fee_mint != integrator_mint
+                    || event.integrator_fee as u128
+                        != ceil_bps(integrator_base, args.integrator_fee_bps as u64)
                 {
                     return Err(format!(
-                        "swap {i}: integrator fee {} on net_sent {} at {} bps",
-                        event.integrator_fee, event.net_sent, args.integrator_fee_bps
+                        "swap {i}: integrator fee {} of {} on {integrator_base} at {} bps, expected in {integrator_mint}",
+                        event.integrator_fee, event.integrator_fee_mint, args.integrator_fee_bps
                     ));
                 }
                 if event.integrator_fee > 0 && integrator.is_none() {
                     return Err(format!("swap {i}: integrator fee without an integrator"));
                 }
                 let output_fee = if fee_on_output { event.pipeline_fee } else { 0 };
-                let kept = event.received - output_fee;
+                let integrator_output_fee = if integrator_on_output {
+                    event.integrator_fee
+                } else {
+                    0
+                };
+                let kept = event
+                    .received
+                    .checked_sub(output_fee)
+                    .and_then(|left| left.checked_sub(integrator_output_fee))
+                    .ok_or(format!("swap {i}: the fees are more than the output"))?;
                 if kept < args.min_amount_out {
                     return Err(format!(
                         "swap {i}: received {} (keeping {kept}) < min {}",
@@ -2903,7 +2945,11 @@ fn check_success(
                 };
                 let max_spend = args.amount_in as u128
                     + input_side_fee
-                    + ceil_bps(args.amount_in, args.integrator_fee_bps as u64);
+                    + if integrator_on_output {
+                        0
+                    } else {
+                        ceil_bps(args.amount_in, args.integrator_fee_bps as u64)
+                    };
                 *allowance.entry(input).or_default() += max_spend;
 
                 let cut = |mint: &Pubkey, fee: u64| {
@@ -2913,7 +2959,7 @@ fn check_success(
                     cut(&fee_mint, event.pipeline_fee) as u128;
                 if let Some(integrator) = integrator {
                     *min_fee_gain.entry(integrator).or_default() +=
-                        cut(&event.input_mint, event.integrator_fee) as u128;
+                        cut(&integrator_mint, event.integrator_fee) as u128;
                 }
 
                 // Exact accounting when the swap is alone in its transaction.
@@ -2933,7 +2979,7 @@ fn check_success(
                             .push("a hook topped up the output after measurement".into());
                     } else if moved != kept as i128 {
                         return Err(format!(
-                            "swap {i}: trader output moved {moved} but the event says received {} and fee on output {output_fee}",
+                            "swap {i}: trader output moved {moved} but the event says received {} and fees on output {output_fee} and {integrator_output_fee}",
                             event.received
                         ));
                     }
@@ -2942,7 +2988,7 @@ fn check_success(
                     let lost = in_before as i128 - in_after as i128;
                     let mut fees = (event.pipeline_fee - output_fee) as i128;
                     if integrator != Some(input) {
-                        fees += event.integrator_fee as i128;
+                        fees += (event.integrator_fee - integrator_output_fee) as i128;
                     }
                     let spent_in_call = lost - fees;
                     if spent_in_call > event.net_sent as i128 {
@@ -3520,6 +3566,12 @@ fn route_hops<'a>(ix: &'a Instruction, args: &client::RouteArgs) -> Option<Vec<H
     (at == ix.accounts.len()).then_some(hops)
 }
 
+/// The mint `account` held, if it was a token account.
+fn held_mint(accounts: &Snapshot, account: &Pubkey) -> Option<Pubkey> {
+    let account = accounts.get(account)?.as_ref()?;
+    token_state(account).map(|state| state.mint)
+}
+
 /// What a route of honest strategies must have done to every account, from its events.
 #[derive(Default)]
 struct RouteModel {
@@ -3594,6 +3646,11 @@ fn check_route(
     let mut outputs = vec![];
     // Pipeline's fee in the route's input mint: hop 1's, if it pays on its input.
     let mut input_pipeline_fee = 0;
+    // The mint the integrator is owed in, until a hop trades it and charges the fee.
+    let mut owed = integrator
+        .filter(|_| args.integrator_fee_bps > 0)
+        .and_then(|key| held_mint(before, &key));
+    let (mut integrator_fee, mut input_integrator_fee) = (0, 0);
     for (k, ((fixed, strategy), event)) in hops.iter().zip(&swaps).enumerate() {
         let key = |at: usize| fixed[at].pubkey;
         let market = key(hop_at::MARKET);
@@ -3671,22 +3728,40 @@ fn check_route(
                 "route {i} hop {k}: fee paid to {fee_account} instead of the market's fee account {expected}"
             ));
         }
-        // The integrator fee: once, on hop 1's input.
-        let (hop_integrator, bps) = if k == 0 {
-            (integrator, args.integrator_fee_bps)
+        // The integrator fee: once, by the first hop that trades its mint. Without a fee,
+        // hop 1 names the integrator.
+        let charges = owed.is_some_and(|mint| mint == in_mint || mint == out_mint);
+        let integrator_on_output = charges && owed == Some(out_mint);
+        if charges {
+            owed = None;
+        }
+        let named = charges || (k == 0 && args.integrator_fee_bps == 0);
+        let hop_integrator = integrator.filter(|_| named);
+        let bps = if charges { args.integrator_fee_bps } else { 0 };
+        let (integrator_mint, integrator_base) = if integrator_on_output {
+            (out_mint, event.received)
         } else {
-            (None, 0)
+            (in_mint, event.net_sent)
         };
         if event.integrator != hop_integrator
-            || event.integrator_fee as u128 != ceil_bps(event.net_sent, bps as u64)
+            || event.integrator_fee_mint != integrator_mint
+            || event.integrator_fee as u128 != ceil_bps(integrator_base, bps as u64)
         {
             return Err(format!(
-                "route {i} hop {k}: integrator {:?} fee {} but expected {hop_integrator:?} at {bps} bps on net_sent {}",
-                event.integrator, event.integrator_fee, event.net_sent
+                "route {i} hop {k}: integrator {:?} fee {} of {} but expected {hop_integrator:?} at {bps} bps on {integrator_base} of {integrator_mint}",
+                event.integrator, event.integrator_fee, event.integrator_fee_mint
             ));
         }
-        let output_fee = if fee_on_output { event.pipeline_fee } else { 0 };
-        let input_fee = event.pipeline_fee - output_fee;
+        integrator_fee += event.integrator_fee;
+        let integrator_input_fee = if integrator_on_output {
+            0
+        } else {
+            event.integrator_fee
+        };
+        input_integrator_fee += integrator_input_fee;
+        let input_fee = if fee_on_output { 0 } else { event.pipeline_fee };
+        let output_fee =
+            event.pipeline_fee - input_fee + event.integrator_fee - integrator_input_fee;
         let kept = event.received.checked_sub(output_fee).ok_or(format!(
             "route {i} hop {k}: fee {output_fee} out of an output of {}",
             event.received
@@ -3718,17 +3793,18 @@ fn check_route(
             } else {
                 ceil_bps(args.amount_in, 25)
             };
-            *budget.allowance.entry(input).or_default() += args.amount_in as u128
-                + fee
-                + ceil_bps(args.amount_in, args.integrator_fee_bps as u64);
+            let integrator_bps = if integrator_on_output { 0 } else { bps };
+            *budget.allowance.entry(input).or_default() +=
+                args.amount_in as u128 + fee + ceil_bps(args.amount_in, integrator_bps as u64);
         }
         *budget.min_fee_gain.entry(fee_account).or_default() += cut(&fee_mint, event.pipeline_fee);
         *model.trader.entry(input).or_default() -=
-            event.net_sent as i128 + input_fee as i128 + event.integrator_fee as i128;
+            event.net_sent as i128 + input_fee as i128 + integrator_input_fee as i128;
         *model.trader.entry(output).or_default() += kept as i128;
         *model.fees.entry(fee_account).or_default() += event.pipeline_fee as i128;
         if let Some(account) = hop_integrator {
-            *budget.min_fee_gain.entry(account).or_default() += cut(&in_mint, event.integrator_fee);
+            *budget.min_fee_gain.entry(account).or_default() +=
+                cut(&integrator_mint, event.integrator_fee);
             *model.fees.entry(account).or_default() += event.integrator_fee as i128;
         }
         model.vaults.insert(key(hop_at::INPUT_VAULT));
@@ -3739,6 +3815,9 @@ fn check_route(
         previous = Some((output, out_mint, kept));
     }
 
+    if owed.is_some() {
+        return Err(format!("route {i} never charged its integrator"));
+    }
     let kept = previous.map_or(0, |p| p.2);
     if kept < args.min_amount_out {
         return Err(format!(
@@ -3759,7 +3838,7 @@ fn check_route(
         let expected = client::RouteResult {
             net_sent: swaps[0].net_sent,
             amount_out: kept,
-            integrator_fee: swaps[0].integrator_fee,
+            integrator_fee,
             input_pipeline_fee,
         };
         if result != expected {
@@ -3805,7 +3884,7 @@ fn check_route(
                 - balance(after, &first_input).unwrap_or(0) as i128;
             let reported = swaps[0].net_sent as i128
                 + input_pipeline_fee as i128
-                + swaps[0].integrator_fee as i128;
+                + input_integrator_fee as i128;
             if spent != reported {
                 return Err(format!(
                     "route {i}: the trader's input lost {spent} but net_sent + input_pipeline_fee + integrator_fee is {reported}"

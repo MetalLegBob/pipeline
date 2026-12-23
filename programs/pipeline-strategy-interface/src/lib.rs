@@ -488,6 +488,53 @@ pub mod check_seed_accounts {
     pub const LEN: usize = 4;
 }
 
+/// Settlement for a trade whose integrator is paid in the output mint, which is when their
+/// fee account holds it. [`settlement`] covers an integrator paid in the input mint.
+pub mod output_integrator {
+    use super::fees;
+    use super::settlement::{self, Measured, SettleError, Settlement};
+
+    /// Like [`settlement::settle`] (or [`settlement::settle_fee_on_output`], when
+    /// `pipeline_fee_on_output`), but the integrator's fee is `ceil(received × bps /
+    /// 10,000)`, taken from the output. The trader keeps [`kept`], and their minimum
+    /// applies to that. Fees that add up to more than what arrived are refused as
+    /// `InsufficientOutput`, so they can never reach what the trader held before.
+    pub fn settle(
+        measured: &Measured,
+        amount_in: u64,
+        min_amount_out: u64,
+        integrator_fee_bps: u16,
+        pipeline_fee_on_output: bool,
+    ) -> Result<Settlement, SettleError> {
+        let mut settlement = if pipeline_fee_on_output {
+            settlement::settle_fee_on_output(measured, amount_in, 0, 0)?
+        } else {
+            settlement::settle(measured, amount_in, 0, 0)?
+        };
+        // A fee too large for a u64 is also more than what arrived.
+        settlement.integrator_fee = fees::ceil_bps(settlement.received, integrator_fee_bps as u64)
+            .ok_or(SettleError::InsufficientOutput)?;
+        match kept(&settlement, pipeline_fee_on_output) {
+            Some(kept) if kept >= min_amount_out => Ok(settlement),
+            _ => Err(SettleError::InsufficientOutput),
+        }
+    }
+
+    /// What the trader keeps of `received` when the integrator is paid in the output, or
+    /// `None` if the fees taken there are more than what arrived.
+    pub fn kept(settlement: &Settlement, pipeline_fee_on_output: bool) -> Option<u64> {
+        let pipeline_fee = if pipeline_fee_on_output {
+            settlement.pipeline_fee
+        } else {
+            0
+        };
+        settlement
+            .received
+            .checked_sub(pipeline_fee)?
+            .checked_sub(settlement.integrator_fee)
+    }
+}
+
 /// Book of Knowledge Kani proofs (`cargo kani -p pipeline-strategy-interface`).
 #[cfg(kani)]
 mod bok_kani;
@@ -762,5 +809,78 @@ mod tests {
             let b = x.rotate_left(17) >> ((x >> 8) % 64);
             assert_eq!(fees::ceil_bps(a, b), reference(a, b), "{a} × {b}");
         }
+    }
+
+    /// What `output_integrator::settle` does with an honest swap of 1,000,000 for
+    /// `received`: (pipeline fee, integrator fee, kept), or its error.
+    fn output_integrator_case(
+        received: u64,
+        min: u64,
+        bps: u16,
+        pipeline_on_output: bool,
+    ) -> Result<(u64, u64, u64), settlement::SettleError> {
+        let measured = settlement::Measured {
+            input_before: 5_000_000,
+            input_after: 4_000_000,
+            output_before: 77,
+            output_after: 77 + received,
+            vault_before: 10,
+            vault_after: 1_000_010,
+        };
+        let s = output_integrator::settle(&measured, 1_000_000, min, bps, pipeline_on_output)?;
+        assert_eq!((s.net_sent, s.received), (1_000_000, received));
+        let kept = output_integrator::kept(&s, pipeline_on_output).unwrap();
+        Ok((s.pipeline_fee, s.integrator_fee, kept))
+    }
+
+    #[test]
+    fn an_output_integrator_is_paid_from_what_arrived() {
+        use settlement::SettleError::InsufficientOutput;
+        // Pipeline's fee on the input (2,500 of 1,000,000), then on the output.
+        assert_eq!(
+            output_integrator_case(400_000, 0, 100, false),
+            Ok((2_500, 4_000, 396_000))
+        );
+        assert_eq!(
+            output_integrator_case(400_000, 0, 100, true),
+            Ok((1_000, 4_000, 395_000))
+        );
+        // Each fee rounds up on its own.
+        assert_eq!(output_integrator_case(3, 0, 1, true), Ok((1, 1, 1)));
+        // The minimum is on what is kept.
+        assert!(output_integrator_case(400_000, 395_000, 100, true).is_ok());
+        assert_eq!(
+            output_integrator_case(400_000, 395_001, 100, true),
+            Err(InsufficientOutput)
+        );
+    }
+
+    #[test]
+    fn output_fees_above_what_arrived_are_refused() {
+        use settlement::SettleError::InsufficientOutput;
+        assert_eq!(
+            output_integrator_case(10_000, 0, 9_975, true),
+            Ok((25, 9_975, 0))
+        );
+        assert_eq!(
+            output_integrator_case(10_000, 0, 9_976, true),
+            Err(InsufficientOutput)
+        );
+        assert_eq!(
+            output_integrator_case(10_000, 0, 10_000, false),
+            Ok((2_500, 10_000, 0))
+        );
+        // One unit can't pay two fees.
+        assert_eq!(
+            output_integrator_case(1, 0, 1, true),
+            Err(InsufficientOutput)
+        );
+        // A fee that doesn't fit in a u64.
+        assert_eq!(
+            output_integrator_case(u64::MAX - 77, 0, u16::MAX, false),
+            Err(InsufficientOutput)
+        );
+        // Nothing arrived: no fees, and a zero minimum passes, as in `settle`.
+        assert_eq!(output_integrator_case(0, 0, 100, true), Ok((0, 0, 0)));
     }
 }

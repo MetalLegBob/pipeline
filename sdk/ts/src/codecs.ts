@@ -457,6 +457,7 @@ export type SwapResult = {
     received: bigint;
     /** In `feeMint`: the input mint, or the output mint when the fee is taken there. */
     pipelineFee: bigint;
+    /** In the mint the swap's integrator fee account holds. */
     integratorFee: bigint;
     /** The mint Pipeline's fee was taken in. */
     feeMint: Address;

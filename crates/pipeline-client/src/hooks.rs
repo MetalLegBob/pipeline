@@ -322,6 +322,8 @@ pub struct SwapAmounts {
     pub strategy_amount_out: u64,
     pub pipeline_fee: u64,
     pub integrator_fee: u64,
+    /// The side the integrator is paid on ([`FeeSide::of_integrator`]).
+    pub integrator_side: FeeSide,
 }
 
 /// The strategy sending input it doesn't keep back to the trader, for
@@ -396,6 +398,13 @@ pub fn swap_transfers_with_refund(
             amount: refund.amount,
         });
     }
+    let from_trader_output = |destination, amount| HookTransfer {
+        source: accounts.trader_output,
+        mint: accounts.output_mint,
+        destination,
+        authority: accounts.trader,
+        amount,
+    };
     let mut output = vec![HookTransfer {
         source: output_vault,
         mint: accounts.output_mint,
@@ -406,18 +415,17 @@ pub fn swap_transfers_with_refund(
     if amounts.pipeline_fee > 0 {
         match side {
             FeeSide::Input => input.push(from_trader(fee_account, amounts.pipeline_fee)),
-            FeeSide::Output => output.push(HookTransfer {
-                source: accounts.trader_output,
-                mint: accounts.output_mint,
-                destination: fee_account,
-                authority: accounts.trader,
-                amount: amounts.pipeline_fee,
-            }),
+            FeeSide::Output => output.push(from_trader_output(fee_account, amounts.pipeline_fee)),
         }
     }
     if let Some(integrator) = accounts.integrator_fee_account {
         if amounts.integrator_fee > 0 {
-            input.push(from_trader(integrator, amounts.integrator_fee));
+            match amounts.integrator_side {
+                FeeSide::Input => input.push(from_trader(integrator, amounts.integrator_fee)),
+                FeeSide::Output => {
+                    output.push(from_trader_output(integrator, amounts.integrator_fee))
+                }
+            }
         }
     }
     SwapTransfers { input, output }
@@ -1246,6 +1254,7 @@ mod tests {
         strategy_amount_out: 900,
         pipeline_fee: 3,
         integrator_fee: 5,
+        integrator_side: FeeSide::Input,
     };
 
     /// Every transfer the router and the strategy make, in order, with the amounts given.
@@ -1315,6 +1324,31 @@ mod tests {
                     amount: 3,
                 },
             ]
+        );
+        // An integrator paid in the output is paid there, after Pipeline.
+        let paid_out = SwapAmounts {
+            integrator_side: FeeSide::Output,
+            ..AMOUNTS
+        };
+        let both_out = swap_transfers_with_refund(
+            &accounts,
+            FeeSide::Output,
+            key(20),
+            key(21),
+            paid_out,
+            None,
+        );
+        assert_eq!(both_out.input, vec![from_trader(key(15), 1_000)]);
+        assert_eq!(both_out.output[..2], transfers.output[..]);
+        assert_eq!(
+            both_out.output[2..],
+            [HookTransfer {
+                source: key(14),
+                mint: key(17),
+                destination: key(18),
+                authority: key(10),
+                amount: 5,
+            }]
         );
         // `swap_transfers` is the same with no refund.
         assert_eq!(

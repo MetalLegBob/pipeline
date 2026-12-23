@@ -175,6 +175,7 @@ fn swap_event_json(event: &events::SwapEvent) -> Value {
         "slot": big(event.slot),
         "unixTimestamp": signed(event.unix_timestamp),
         "feeMint": addr(&event.fee_mint),
+        "integratorFeeMint": addr(&event.integrator_fee_mint),
     })
 }
 
@@ -905,7 +906,33 @@ fn fee_cases() -> Value {
     })
     .collect();
 
+    // Every pair of sides the two fees can be taken on.
+    let side_name = |side| match side {
+        client::FeeSide::Input => "input",
+        client::FeeSide::Output => "output",
+    };
+    let both = [client::FeeSide::Input, client::FeeSide::Output];
+    let mut sides = vec![];
+    for pipeline in both {
+        for integrator in both {
+            for bps in [0u16, 1, 100, 9_974, 9_975, 10_000, u16::MAX] {
+                for amount in [0u64, 1, 2, 399, 400, 123_456_789, max / 2, max] {
+                    sides.push(json!({
+                        "amount": big(amount),
+                        "integratorFeeBps": bps,
+                        "pipelineSide": side_name(pipeline),
+                        "integratorSide": side_name(integrator),
+                        "maxInputSpend": opt_big(client::wallet::max_input_spend_sides(amount, bps, pipeline, integrator)),
+                        "amountForInputBudget": big(client::wallet::amount_for_input_budget(amount, bps, pipeline, integrator)),
+                        "receivedForKept": opt_big(client::wallet::received_for_kept(amount, bps, pipeline, integrator)),
+                    }));
+                }
+            }
+        }
+    }
+
     json!({
+        "sides": sides,
         "ceilBps": ceil_bps,
         "pipelineFee": pipeline_fee,
         "receivedForKept": received_for_kept_cases,
@@ -1387,6 +1414,7 @@ fn router_events() -> Value {
             slot: 123_456_789,
             unix_timestamp: 1_760_000_000,
             fee_mint: key(13),
+            integrator_fee_mint: key(14),
         },
         events::SwapEvent {
             market: key(40),
@@ -1403,6 +1431,7 @@ fn router_events() -> Value {
             slot: 1,
             unix_timestamp: -5,
             fee_mint: key(13),
+            integrator_fee_mint: key(14),
         },
     ];
     for event in &swaps {

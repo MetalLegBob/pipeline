@@ -420,7 +420,8 @@ pub mod pipeline {
     /// tokens pass through the trader's own token accounts, which must chain: each hop's
     /// input account and mint are the previous hop's output account and mint. Only the
     /// last hop's output is checked against `min_amount_out`. An integrator fee is charged
-    /// once, on the first hop's input.
+    /// once, at the first hop whose input or output is the mint the integrator's account
+    /// holds.
     ///
     /// Remaining accounts, per hop: `ROUTE_HOP_ACCOUNTS` fixed accounts (see
     /// `RouteHopAccounts`), then the hop's `strategy_accounts`, then its
@@ -442,6 +443,13 @@ pub mod pipeline {
         let mut previous: Option<(Pubkey, Pubkey)> = None;
         let mut first: Option<HopOutcome> = None;
         let mut kept = 0;
+        // The integrator's mint until its fee is charged. With no fee to charge, the
+        // account only shows in the first hop's event.
+        let mut integrator_mint = match integrator {
+            Some(account) if args.integrator_fee_bps > 0 => Some(token::mint_of(account)?),
+            _ => None,
+        };
+        let mut integrator_fee = 0;
         let clock = Clock::get()?;
 
         for (i, hop_args) in args.hops.iter().enumerate() {
@@ -484,26 +492,43 @@ pub mod pipeline {
                     psi::fees::amount_for_budget(kept, 0)
                 };
             }
+            let charge_integrator = if args.integrator_fee_bps == 0 {
+                i == 0
+            } else if integrator.is_none() {
+                // Refused by the first hop: there is a rate but no account.
+                true
+            } else {
+                integrator_mint
+                    .take_if(|mint| *mint == hop.input_mint.key() || *mint == hop.output_mint.key())
+                    .is_some()
+            };
             let outcome = execute_swap(
                 &hop,
                 &market,
                 accounts[10].key,
-                if i == 0 { integrator } else { None },
+                if charge_integrator { integrator } else { None },
                 &TradeParams {
                     mode: TradeMode::ExactIn,
                     amount_in,
                     amount_out: 0,
                     min_amount_out: 0,
-                    integrator_fee_bps: if i == 0 { args.integrator_fee_bps } else { 0 },
+                    integrator_fee_bps: if charge_integrator {
+                        args.integrator_fee_bps
+                    } else {
+                        0
+                    },
                     extra: hop_args.extra.clone(),
                 },
             )?;
             emit_cpi!(swap_event(&outcome, &clock));
             kept = outcome.kept;
+            integrator_fee += outcome.integrator_fee;
             previous = Some((hop.trader_output.key(), hop.output_mint.key()));
             first.get_or_insert(outcome);
         }
         require!(rest.is_empty(), PipelineError::BadRoute);
+        // The integrator's account holds none of the route's mints.
+        require!(integrator_mint.is_none(), PipelineError::BadTokenAccount);
         require!(
             kept >= args.min_amount_out,
             PipelineError::InsufficientOutput
@@ -512,7 +537,7 @@ pub mod pipeline {
         let result = RouteResult {
             net_sent: first.net_sent,
             amount_out: kept,
-            integrator_fee: first.integrator_fee,
+            integrator_fee,
             input_pipeline_fee: if first.fee_mint == first.input_mint {
                 first.pipeline_fee
             } else {
@@ -683,13 +708,13 @@ struct HopOutcome {
     mode: TradeMode,
     net_sent: u64,
     received: u64,
-    /// What the trader keeps of `received`: all of it, less Pipeline's fee when that is
-    /// taken in the output.
+    /// What the trader keeps of `received`: all of it, less the fees taken in the output.
     kept: u64,
     pipeline_fee: u64,
     fee_mint: Pubkey,
     integrator: Option<Pubkey>,
     integrator_fee: u64,
+    integrator_fee_mint: Pubkey,
 }
 
 fn swap_event(outcome: &HopOutcome, clock: &Clock) -> SwapEvent {
@@ -708,6 +733,7 @@ fn swap_event(outcome: &HopOutcome, clock: &Clock) -> SwapEvent {
         slot: clock.slot,
         unix_timestamp: clock.unix_timestamp,
         fee_mint: outcome.fee_mint,
+        integrator_fee_mint: outcome.integrator_fee_mint,
     }
 }
 
@@ -825,10 +851,27 @@ fn execute_swap<'a, 'info>(
         fee_payer,
         PipelineError::FeeToTraderInput
     );
+    // The integrator is paid in the mint their account holds: on top of the input, or out
+    // of the output. Decided before the strategy runs, so it can't change the side by
+    // changing an account it controls; the fee transfer checks the mint again.
+    let mut integrator_on_output = false;
     if let Some(integrator_account) = integrator_fee_account {
+        if params.integrator_fee_bps > 0 {
+            let mint = token::mint_of(integrator_account)?;
+            integrator_on_output = mint == output_mint;
+            require!(
+                integrator_on_output || mint == input_mint,
+                PipelineError::BadTokenAccount
+            );
+        }
+        let payer = if integrator_on_output {
+            hop.trader_output
+        } else {
+            hop.trader_input
+        };
         require_keys_neq!(
             integrator_account.key(),
-            hop.trader_input.key(),
+            payer.key(),
             PipelineError::FeeToTraderInput
         );
     }
@@ -903,74 +946,66 @@ fn execute_swap<'a, 'info>(
     // trader's input account during the call), at most `amount_in`. Pipeline's fee is
     // 0.25% of `net_sent`, or of what arrived when it is taken in the output. See
     // `pipeline_strategy_interface::settlement`.
-    let settle = if fee_on_output {
-        psi::settlement::settle_fee_on_output
+    let settlement = if integrator_on_output {
+        psi::output_integrator::settle(
+            &measured,
+            params.amount_in,
+            params.min_amount_out,
+            params.integrator_fee_bps,
+            fee_on_output,
+        )
     } else {
-        psi::settlement::settle
-    };
-    let settlement = settle(
-        &measured,
-        params.amount_in,
-        params.min_amount_out,
-        params.integrator_fee_bps,
-    )
+        let settle = if fee_on_output {
+            psi::settlement::settle_fee_on_output
+        } else {
+            psi::settlement::settle
+        };
+        settle(
+            &measured,
+            params.amount_in,
+            params.min_amount_out,
+            params.integrator_fee_bps,
+        )
+    }
     .map_err(settle_error)?;
 
-    if settlement.pipeline_fee > 0 && fee_on_output {
-        // The output mint's transfer-hook accounts, if it has a hook, are among the
-        // strategy's accounts (the strategy needed them to pay out), so all remaining
-        // accounts go along; the token program ignores the ones it doesn't use.
-        token::transfer_checked(
-            hop.output_token_program,
-            hop.trader_output,
-            hop.output_mint,
+    if settlement.pipeline_fee > 0 {
+        charge_fee(
+            hop,
+            fee_on_output,
             hop.fee_account,
-            hop.trader,
-            remaining,
             settlement.pipeline_fee,
-            token::decimals(hop.output_mint)?,
-            &[],
-        )?;
-    } else if settlement.pipeline_fee > 0 {
-        token::transfer_checked(
-            hop.input_token_program,
-            hop.trader_input,
-            hop.input_mint,
-            hop.fee_account,
-            hop.trader,
             hook_accounts,
-            settlement.pipeline_fee,
-            input_decimals,
-            &[],
         )?;
     }
     if settlement.integrator_fee > 0 {
         let integrator_account =
             integrator_fee_account.ok_or(PipelineError::MissingIntegratorFeeAccount)?;
-        token::transfer_checked(
-            hop.input_token_program,
-            hop.trader_input,
-            hop.input_mint,
+        charge_fee(
+            hop,
+            integrator_on_output,
             integrator_account,
-            hop.trader,
-            hook_accounts,
             settlement.integrator_fee,
-            input_decimals,
-            &[],
+            hook_accounts,
         )?;
     }
     // The fee transfers run the input mint's transfer hook (and, for a fee taken in the
     // output, the output mint's) after the swap was measured. The output may lose only
-    // the fee charged in it there, so what the event reports is what the trader kept.
+    // the fees charged in it there, so what the event reports is what the trader kept.
     let output_end =
         token::checked_balance(hop.trader_output, &output_mint, &output_token_program)?;
-    let output_fee = if fee_on_output {
-        settlement.pipeline_fee
+    let kept = if integrator_on_output {
+        // `settle` refused fees above what arrived.
+        psi::output_integrator::kept(&settlement, fee_on_output)
+            .ok_or(PipelineError::InsufficientOutput)?
+    } else if fee_on_output {
+        settlement.received - settlement.pipeline_fee
     } else {
-        0
+        settlement.received
     };
+    // `kept` is at most `received`, which is `output_after - output_before`.
     require!(
-        output_end >= measured.output_after.saturating_sub(output_fee),
+        output_end >= measured.output_before + kept,
         PipelineError::OutputDecreased
     );
 
@@ -983,16 +1018,57 @@ fn execute_swap<'a, 'info>(
         mode: params.mode,
         net_sent: settlement.net_sent,
         received: settlement.received,
-        kept: if fee_on_output {
-            settlement.received - settlement.pipeline_fee
-        } else {
-            settlement.received
-        },
+        kept,
         pipeline_fee: settlement.pipeline_fee,
         fee_mint,
         integrator: integrator_fee_account.map(|a| a.key()),
         integrator_fee: settlement.integrator_fee,
+        integrator_fee_mint: if integrator_on_output {
+            output_mint
+        } else {
+            input_mint
+        },
     })
+}
+
+/// Transfers a fee from the trader to `to`, out of the output the trader just received or
+/// on top of the input.
+fn charge_fee<'info>(
+    hop: &HopAccounts<'_, 'info>,
+    on_output: bool,
+    to: &AccountInfo<'info>,
+    amount: u64,
+    input_hook_accounts: &[AccountInfo<'info>],
+) -> Result<()> {
+    let (token_program, from, mint, hook_accounts) = if on_output {
+        // The output mint's transfer-hook accounts, if it has a hook, are among the
+        // strategy's accounts (the strategy needed them to pay out), so all remaining
+        // accounts go along; the token program ignores the ones it doesn't use.
+        (
+            hop.output_token_program,
+            hop.trader_output,
+            hop.output_mint,
+            hop.remaining,
+        )
+    } else {
+        (
+            hop.input_token_program,
+            hop.trader_input,
+            hop.input_mint,
+            input_hook_accounts,
+        )
+    };
+    token::transfer_checked(
+        token_program,
+        from,
+        mint,
+        to,
+        hop.trader,
+        hook_accounts,
+        amount,
+        token::decimals(mint)?,
+        &[],
+    )
 }
 
 /// Builds the `pipeline_swap` call into the strategy and invokes it, signed by the
@@ -1386,6 +1462,7 @@ pub struct SwapResult {
     pub net_sent: u64,
     pub received: u64,
     pub pipeline_fee: u64,
+    /// In the mint the swap's integrator fee account holds.
     pub integrator_fee: u64,
     /// The mint `pipeline_fee` was taken in: the input mint, or the output mint when it is
     /// the market's fee mint.
@@ -1398,7 +1475,8 @@ pub struct RouteArgs {
     pub amount_in: u64,
     /// The least the trader must keep from the last hop.
     pub min_amount_out: u64,
-    /// Charged once, on the first hop's input.
+    /// Charged once, at the first hop whose input or output is the mint the integrator's
+    /// account holds.
     pub integrator_fee_bps: u16,
     pub hops: Vec<RouteHop>,
 }
@@ -1420,10 +1498,11 @@ pub struct RouteResult {
     pub net_sent: u64,
     /// What the trader keeps from the last hop.
     pub amount_out: u64,
+    /// In the mint the route's integrator fee account holds.
     pub integrator_fee: u64,
     /// Pipeline's fee taken in the route's input mint: the first hop's fee when that hop
-    /// pays it on its input, otherwise 0. The trader's input spend is `net_sent` plus this
-    /// plus `integrator_fee`.
+    /// pays it on its input, otherwise 0. The trader's input spend is `net_sent` plus this,
+    /// plus `integrator_fee` if the integrator is paid in the route's input mint.
     pub input_pipeline_fee: u64,
 }
 
@@ -1619,7 +1698,8 @@ pub struct Swap<'info> {
     /// taken in (the output mint if it is the market's fee mint, else the input mint).
     #[account(mut)]
     pub fee_account: UncheckedAccount<'info>,
-    /// CHECK: any token account in the input mint; the token program checks the mint.
+    /// CHECK: any token account in the input or the output mint, which is the mint the
+    /// integrator is paid in; the token program checks it.
     #[account(mut)]
     pub integrator_fee_account: Option<UncheckedAccount<'info>>,
 }
@@ -1628,8 +1708,8 @@ pub struct Swap<'info> {
 #[derive(Accounts)]
 pub struct Route<'info> {
     pub trader: Signer<'info>,
-    /// CHECK: any token account in the first hop's input mint; the token program checks
-    /// the mint.
+    /// CHECK: any token account in one of the route's mints, which is the mint the
+    /// integrator is paid in; the token program checks it.
     #[account(mut)]
     pub integrator_fee_account: Option<UncheckedAccount<'info>>,
 }
@@ -1691,8 +1771,8 @@ pub struct SwapEvent {
     /// Input the swap is charged for, excluding fees: the trader's net spend, or what
     /// the market's input vault kept if that is more, at most `amount_in`.
     pub net_sent: u64,
-    /// Output that arrived in the trader's output account. When the fee is taken in the
-    /// output, the trader keeps `received - pipeline_fee`.
+    /// Output that arrived in the trader's output account. The trader keeps it less the
+    /// fees taken in the output (those whose mint is `output_mint`).
     pub received: u64,
     pub pipeline_fee: u64,
     pub integrator: Option<Pubkey>,
@@ -1701,6 +1781,9 @@ pub struct SwapEvent {
     pub unix_timestamp: i64,
     /// The mint `pipeline_fee` was taken in.
     pub fee_mint: Pubkey,
+    /// The mint `integrator_fee` was taken in: the one the integrator's account holds, or
+    /// the input mint when there is no fee.
+    pub integrator_fee_mint: Pubkey,
 }
 
 #[event]

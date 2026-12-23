@@ -314,13 +314,14 @@
   ],
   "events": [
     {
-      "hex": "e445a52e51cb9a1d40c6cde8260871e2282828282828282828282828282828282828282828282828282828282828282807070707070707070707070707070707070707070707070707070707070707071e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0140420f000000000088360f0000000000c409000000000000011414141414141414141414141414141414141414141414141414141414141414881300000000000015cd5b07000000000078e768000000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+      "hex": "e445a52e51cb9a1d40c6cde8260871e2282828282828282828282828282828282828282828282828282828282828282807070707070707070707070707070707070707070707070707070707070707071e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0140420f000000000088360f0000000000c409000000000000011414141414141414141414141414141414141414141414141414141414141414881300000000000015cd5b07000000000078e768000000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
       "type": "Swap",
       "value": {
         "feeMint": "swqrv48gsrwpBFbftEwnP2vB4jckpvfGJfXkwaniLCC",
         "inputMint": "swqrv48gsrwpBFbftEwnP2vB4jckpvfGJfXkwaniLCC",
         "integrator": "2MNus2KCpxwXnp19iyXNpWSFtBD2UGjQBAL8AbtywfT9",
         "integratorFee": "5000",
+        "integratorFeeMint": "ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu",
         "market": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
         "mode": 1,
         "netSent": "1000000",
@@ -334,13 +335,14 @@
       }
     },
     {
-      "hex": "e445a52e51cb9a1d40c6cde8260871e2282828282828282828282828282828282828282828282828282828282828282807070707070707070707070707070707070707070707070707070707070707071e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00ffffffffffffffff0000000000000000d8a3703d0ad7a3000000000000000000000100000000000000fbffffffffffffff0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+      "hex": "e445a52e51cb9a1d40c6cde8260871e2282828282828282828282828282828282828282828282828282828282828282807070707070707070707070707070707070707070707070707070707070707071e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00ffffffffffffffff0000000000000000d8a3703d0ad7a3000000000000000000000100000000000000fbffffffffffffff0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
       "type": "Swap",
       "value": {
         "feeMint": "swqrv48gsrwpBFbftEwnP2vB4jckpvfGJfXkwaniLCC",
         "inputMint": "ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu",
         "integrator": null,
         "integratorFee": "0",
+        "integratorFeeMint": "ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu",
         "market": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
         "mode": 0,
         "netSent": "18446744073709551615",
@@ -1122,6 +1124,2024 @@
       {
         "kept": "18446744073709551615",
         "result": null
+      }
+    ],
+    "sides": [
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "4",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "397",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "402",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123136633",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "123777777",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9199453457864328552",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "9247352804150598225",
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18398906915728657106",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "4",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "394",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "404",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "395",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "405",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "121932630",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "124999999",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9109503246276321784",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "9338664187315460506",
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18219006492552643570",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "5",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "798",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "800",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "61731480",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "246901233",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "4611916614258100808",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "18445821736505866137",
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "9223833228516201617",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "5",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "799",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "800",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "61728394",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "246913579",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "4611686018427387903",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "5",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "799",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "801",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "61651330",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "247222220",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "4605928607667803149",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "9211857215335606299",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "9",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "17",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "52",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "3015",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "52",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "3023",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "16338907",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "932839498",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "1220668612606508179",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "2441337225213016359",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": "1"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": "399"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": "123456789"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": "9223372036854775807"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": "18446744073709551615"
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "401"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": "123469136"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": "9224294466301405948"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": "404"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "405"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": "124703828"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": "9316537410964420008"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": "385"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "770"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": "153462"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "153847"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": "47483380385"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": "800"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": "159600"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": "160000"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": "49382715600"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "input",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "3",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "401",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123148916",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "123765431",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9200371109082070630",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "9246430466946912747",
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18400742218164141261",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": null,
+        "pipelineSide": "input",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 0,
+        "integratorSide": "input",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "398",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "401",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123444444",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "123469135",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9222449791875588248",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": "9224294374058461285",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18444899583751176497",
+        "integratorFeeBps": 1,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "3",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "395",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "403",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "396",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "404",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "122234444",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "124691357",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9132051521638391888",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": "9315605757223323566",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18264103043276783777",
+        "integratorFeeBps": 100,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "4",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "797",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "200",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "799",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "61808745",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "246592591",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "4617689014145777414",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": "18422763306413729197",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "9235378028291554828",
+        "integratorFeeBps": 9974,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "4",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "798",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "200",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "799",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "61805651",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "246604937",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "4617457840728298276",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": "18423685643617414675",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "9234915681456596553",
+        "integratorFeeBps": 9975,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "4",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "199",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "798",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "200",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "800",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "61728394",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "246913578",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "4611686018427387903",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": "18446744073709551614",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 10000,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "8",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "16",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "52",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "3014",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "52",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "3022",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "16344315",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": "932530856",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "1221072620223045714",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "2442145240446091429",
+        "integratorFeeBps": 65535,
+        "integratorSide": "input",
+        "maxInputSpend": null,
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": "2"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": "400"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": "123766205"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": "9246488257498522113"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 0,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "4"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": "402"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": "403"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": "123778614"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": "9247415316678138969"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 1,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": "3"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "4"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": "406"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": "407"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": "125019534"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": "9340123581625089426"
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 100,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": "10000"
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": "20000"
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": "3990000"
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": "4000000"
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": "1234567890000"
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 9974,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 9975,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 10000,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "0",
+        "amountForInputBudget": "0",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "0",
+        "pipelineSide": "output",
+        "receivedForKept": "0"
+      },
+      {
+        "amount": "1",
+        "amountForInputBudget": "1",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "1",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "2",
+        "amountForInputBudget": "2",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "2",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "399",
+        "amountForInputBudget": "399",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "399",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "400",
+        "amountForInputBudget": "400",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "400",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "123456789",
+        "amountForInputBudget": "123456789",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "123456789",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "9223372036854775807",
+        "amountForInputBudget": "9223372036854775807",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "9223372036854775807",
+        "pipelineSide": "output",
+        "receivedForKept": null
+      },
+      {
+        "amount": "18446744073709551615",
+        "amountForInputBudget": "18446744073709551615",
+        "integratorFeeBps": 65535,
+        "integratorSide": "output",
+        "maxInputSpend": "18446744073709551615",
+        "pipelineSide": "output",
+        "receivedForKept": null
       }
     ]
   },

@@ -266,7 +266,11 @@ export type SwapAccounts = {
     outputMint: Address;
     inputTokenProgram: Address;
     outputTokenProgram: Address;
-    /** The integrator's token account for the input mint, if an integrator fee is charged. */
+    /**
+     * The integrator's token account, if an integrator fee is charged, in the input or the
+     * output mint. It is paid in the mint it holds: on top of the input, or out of what the
+     * trader receives.
+     */
     integratorFeeAccount?: Address | null;
     /** Strategy-specific accounts, as returned by `pipeline_resolve_accounts`. */
     strategyAccounts?: readonly AccountMeta[];
@@ -278,8 +282,9 @@ export type SwapAccounts = {
 export type SwapInstructionArgs = Omit<SwapArgs, 'inputHookAccounts'> & { inputHookAccounts?: number };
 
 /**
- * Which side of a trade pays Pipeline's fee. The router takes it in the output when the
- * output is the market's fee mint, and in the input otherwise.
+ * Which side of a trade a fee is taken on. Pipeline's is taken in the output when the output
+ * is the market's fee mint, and in the input otherwise ({@link feeSideOf}); the integrator's
+ * is taken in whichever of the two mints its account holds ({@link integratorFeeSide}).
  */
 export type FeeSide = 'input' | 'output';
 
@@ -294,6 +299,14 @@ export function feeSideByDefault(outputMint: Address): FeeSide {
 /** The side a trade into `outputMint` pays on, given the market's record. */
 export function feeSideOf(market: Market, outputMint: Address): FeeSide {
     return marketFeeMint(market) === outputMint ? 'output' : 'input';
+}
+
+/**
+ * The side an integrator is paid on: the output when their fee account holds the output
+ * mint, and the input otherwise.
+ */
+export function integratorFeeSide(feeAccountMint: Address, outputMint: Address): FeeSide {
+    return feeAccountMint === outputMint ? 'output' : 'input';
 }
 
 /** The market's fee account a swap pays Pipeline's fee into. */
@@ -376,8 +389,9 @@ export type RouteHopInput = {
  * `route`: up to {@link MAX_ROUTE_HOPS} exact-in hops in one instruction. Each hop's input
  * account and mint must be the previous hop's output account and mint (the trader's own
  * accounts). `amountIn` is what the first hop sends; later hops spend what the previous
- * one left the trader. `minAmountOut` applies to what the trader keeps from the last hop;
- * an integrator fee is charged once, on the first hop's input.
+ * one left the trader. `minAmountOut` applies to what the trader keeps from the last hop.
+ * An integrator fee is charged once, at the first hop whose input or output is the mint the
+ * integrator's account holds.
  */
 export async function route(input: {
     trader: Address;

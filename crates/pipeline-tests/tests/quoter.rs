@@ -67,6 +67,7 @@ fn request(input: Pubkey, output: Pubkey, mode: TradeMode, amount: u64) -> Quote
         amount,
         trader: None,
         integrator_fee_bps: 0,
+        integrator_side: client::FeeSide::Input,
         extra: vec![],
     }
 }

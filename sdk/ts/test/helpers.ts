@@ -41,6 +41,15 @@ export type Fixtures = {
         pipelineFee: { netSent: string; result: string }[];
         maxTotalSpend: { amountSent: string; integratorFeeBps: number; result: string | null }[];
         amountForBudget: { budget: string; integratorFeeBps: number; result: string }[];
+        sides: {
+            amount: string;
+            integratorFeeBps: number;
+            pipelineSide: 'input' | 'output';
+            integratorSide: 'input' | 'output';
+            maxInputSpend: string | null;
+            amountForInputBudget: string;
+            receivedForKept: string | null;
+        }[];
         receivedForKept: { kept: string; result: string | null }[];
     };
     encodings: FixtureEncoding[];

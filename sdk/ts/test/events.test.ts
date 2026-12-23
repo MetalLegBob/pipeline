@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     decodeEvent,
+    swapEventKept,
     encodeEvent,
     extractEvents,
     extractEventsFromInnerInstructions,
@@ -26,14 +27,40 @@ describe('events match Rust', () => {
     }
 });
 
-describe('swap events from before the fee mint', () => {
-    it('decode with the fee in the input mint', () => {
-        const fixture = fixtures.events.find((e) => e.type === 'Swap')!;
+describe('swap events from earlier routers', () => {
+    // Each layout adds one 32-byte mint at the end; with and without an integrator.
+    for (const [n, fixture] of fixtures.events.filter((e) => e.type === 'Swap').entries()) {
         const current = unhex(fixture.hex);
-        // The old layout is the same without the trailing 32-byte fee mint.
-        const event = decodeEvent(current.subarray(0, current.length - 32));
-        expect(event?.type).toBe('Swap');
-        expect(toJson(event?.data)).toEqual({ ...fixture.value, feeMint: fixture.value.inputMint });
+        const inputMint = fixture.value.inputMint;
+
+        it(`#${n} decodes from before the integrator's fee mint`, () => {
+            const event = decodeEvent(current.subarray(0, current.length - 32));
+            expect(event?.type).toBe('Swap');
+            expect(toJson(event?.data)).toEqual({ ...fixture.value, integratorFeeMint: inputMint });
+        });
+
+        it(`#${n} decodes from before Pipeline's fee mint`, () => {
+            const event = decodeEvent(current.subarray(0, current.length - 64));
+            expect(event?.type).toBe('Swap');
+            expect(toJson(event?.data)).toEqual({
+                ...fixture.value,
+                feeMint: inputMint,
+                integratorFeeMint: inputMint,
+            });
+        });
+    }
+
+    it('what the trader kept is net of the fees taken in the output', () => {
+        const fixture = fixtures.events.find((e) => e.type === 'Swap')!;
+        const decoded = decodeEvent(unhex(fixture.hex));
+        const event = (decoded as Extract<typeof decoded, { type: 'Swap' }>).data;
+        const { inputMint, outputMint } = event;
+        const kept = (feeMint: typeof inputMint, integratorFeeMint: typeof inputMint) =>
+            event.received - swapEventKept({ ...event, feeMint, integratorFeeMint });
+        expect(kept(inputMint, inputMint)).toBe(0n);
+        expect(kept(outputMint, inputMint)).toBe(event.pipelineFee);
+        expect(kept(inputMint, outputMint)).toBe(event.integratorFee);
+        expect(kept(outputMint, outputMint)).toBe(event.pipelineFee + event.integratorFee);
     });
 });
 

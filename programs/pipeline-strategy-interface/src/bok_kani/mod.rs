@@ -48,3 +48,4 @@ mod credit;
 mod fees;
 mod settle;
 mod settle_output;
+mod settle_output_integrator;

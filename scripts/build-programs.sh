@@ -11,6 +11,22 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/programs"
 
+# Prefer the toolchain kept for this repo (see docs/DEVNET.md), if installed.
+TOOLS="${PIPELINE_TOOLS:-$HOME/.local/share/pipeline-tools}"
+if [ -x "$TOOLS/bin/cargo-build-sbf" ]; then
+  PATH="$TOOLS/bin:$PATH"
+fi
+# Programs are deployed as sBPF v3, which needs cargo-build-sbf 4.4 or later. Older
+# versions build sBPF v0 without complaint, so refuse them here.
+sbf_version="$(cargo build-sbf --version | head -n 1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)"
+sbf_major="${sbf_version%%.*}"
+sbf_minor="$(echo "$sbf_version" | cut -d. -f2)"
+if [ "$sbf_major" -lt 4 ] || { [ "$sbf_major" -eq 4 ] && [ "$sbf_minor" -lt 4 ]; }; then
+  echo "cargo-build-sbf $sbf_version builds sBPF v0; install 4.4 or later:" >&2
+  echo "  cargo install cargo-build-sbf --version 4.6.0 --locked" >&2
+  exit 1
+fi
+
 if [ "$#" -gt 0 ]; then
   programs=("$@")
 else

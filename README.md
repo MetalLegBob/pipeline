@@ -8,8 +8,10 @@ chart sites integrate Pipeline once and see every new market without per-market 
 
 - **Strategies hold their own liquidity.** Pipeline never custodies pool funds; it moves
   the trader's input into the strategy, calls it, and checks what the trader received.
-- **One fee:** 0.25% of each swap's input through Pipeline, measured on-chain. Every hop of
-  a multi-hop route pays it. Nothing else is charged.
+- **One fee:** 0.25% of each swap through Pipeline, measured on-chain. On a SOL market it is
+  taken in SOL, whichever way the trade goes; a strategy can name another mint, and otherwise
+  it comes from the input. Every hop of a multi-hop route pays it. Front-ends can add their
+  own fee, at a rate the trader signs.
 - **Open listing:** registering a strategy program costs a one-time SOL fee (0.01 SOL on
   devnet). There is no whitelist and no approval step. Markets are free to create.
 - **The trader is protected by the router**, not by trusting strategies: the trader never
@@ -18,9 +20,10 @@ chart sites integrate Pipeline once and see every new market without per-market 
 
 > **Status: live on devnet.** Not on mainnet yet. The router's maths is formally verified
 > ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)) and it has been security-audited
-> ([`docs/SECURITY-AUDIT.md`](docs/SECURITY-AUDIT.md)); there is no external audit.
+> ([`docs/SECURITY-AUDIT.md`](docs/SECURITY-AUDIT.md)) with automated auditors; no outside firm
+> has audited it by hand.
 > Packages: `@pipeline-sol/sdk` on npm; `pipeline-strategy-interface`, `pipeline-client`,
-> `pipeline-events`, `pipeline-quoter` and `pipeline-check` on crates.io.
+> `pipeline-events`, `pipeline-quoter`, `pipeline-check` and `pipeline-cpi` on crates.io.
 
 ## Live on devnet
 
@@ -75,6 +78,7 @@ cargo add pipeline-client              # Rust: addresses, instructions, decoders
 cargo add pipeline-strategy-interface  # in a strategy program: the interface and fee maths
 cargo add pipeline-quoter              # quote any strategy in an embedded Solana VM
 cargo add pipeline-events              # decode router events for an indexer
+cargo add pipeline-cpi                 # swap through the router from your own program
 cargo install pipeline-check           # check any market: pipeline-check --url devnet --market <address>
 ```
 

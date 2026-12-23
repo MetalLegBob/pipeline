@@ -143,7 +143,10 @@ pub struct SwapAccounts<'a, 'info> {
     /// output mint when it is the market's fee mint ([`FeeSide::Output`]), else the input
     /// mint. See [`MarketView::fee_side`].
     pub fee_account: &'a AccountInfo<'info>,
-    /// A front-end's fee account in the input mint, if `integrator_fee_bps` is not 0.
+    /// A front-end's fee account, if `integrator_fee_bps` is not 0. It is paid in the mint
+    /// it holds: on top of the input, or out of what the trader receives. If your caller
+    /// chooses this account, they choose that side too, so check its mint, or use
+    /// [`SwapResult::kept_with_integrator`] and [`SwapResult::spent_with_integrator`].
     pub integrator_fee_account: Option<&'a AccountInfo<'info>>,
     /// The router's event authority PDA, `["__event_authority"]`.
     pub event_authority: &'a AccountInfo<'info>,
@@ -279,11 +282,11 @@ pub struct SwapArgs {
     pub amount_in: u64,
     /// Exact-out only: the output the strategy must send.
     pub amount_out: u64,
-    /// The least the trader must end up with, measured on the output account (after
-    /// Pipeline's fee when the fee is taken in the output).
+    /// The least the trader must end up with, measured on the output account after the fees
+    /// taken in the output.
     pub min_amount_out: u64,
-    /// A front-end's own fee, in basis points of the input, paid to
-    /// `integrator_fee_account`.
+    /// A front-end's own fee, paid to `integrator_fee_account`: basis points of the input,
+    /// or of the output received when that account holds the output mint.
     pub integrator_fee_bps: u16,
     /// Strategy-specific data passed to its `pipeline_swap`.
     pub extra: Vec<u8>,
@@ -325,6 +328,7 @@ pub struct SwapResult {
     /// What arrived in the trader's output account, before any fee taken from it.
     pub received: u64,
     pub pipeline_fee: u64,
+    /// In the mint `integrator_fee_account` holds.
     pub integrator_fee: u64,
     /// The mint `pipeline_fee` was taken in.
     pub fee_mint: Pubkey,
@@ -335,7 +339,8 @@ impl SwapResult {
     pub const LEN: usize = 8 * 4 + 32;
 
     /// What the trader keeps of `received`: all of it, less Pipeline's fee when the fee
-    /// was taken in `output_mint`.
+    /// was taken in `output_mint`. For a swap with no integrator, or one paid in the input;
+    /// otherwise use [`Self::kept_with_integrator`].
     pub fn kept(&self, output_mint: &Pubkey) -> u64 {
         if self.fee_mint == *output_mint {
             self.received.saturating_sub(self.pipeline_fee)
@@ -344,12 +349,38 @@ impl SwapResult {
         }
     }
 
+    /// [`Self::kept`] for a swap whose integrator fee account holds `integrator_mint`: also
+    /// less the integrator's fee when that is the output mint.
+    pub fn kept_with_integrator(&self, output_mint: &Pubkey, integrator_mint: &Pubkey) -> u64 {
+        let kept = self.kept(output_mint);
+        if integrator_mint == output_mint {
+            kept.saturating_sub(self.integrator_fee)
+        } else {
+            kept
+        }
+    }
+
+    /// [`Self::spent`] for a swap whose integrator fee account holds `integrator_mint`: the
+    /// integrator's fee counts only when that is the input mint.
+    pub fn spent_with_integrator(&self, input_mint: &Pubkey, integrator_mint: &Pubkey) -> u64 {
+        if integrator_mint == input_mint {
+            self.spent(input_mint)
+        } else {
+            let without = Self {
+                integrator_fee: 0,
+                ..self.clone()
+            };
+            without.spent(input_mint)
+        }
+    }
+
     /// What the swap charged the trader in the input mint: the swap's input plus the fees
     /// taken in the input. This is what the router charged, not the drop in the input
     /// account's balance: if something else adds tokens to that account during the call (a
     /// transfer hook, a `SyncNative`, a strategy's refund), the balance drops by less.
     /// Measure the account before and after for the exact debit. Saturates rather than
-    /// overflows.
+    /// overflows. For a swap with no integrator, or one paid in the input; otherwise use
+    /// [`Self::spent_with_integrator`].
     pub fn spent(&self, input_mint: &Pubkey) -> u64 {
         let pipeline_fee = if self.fee_mint == *input_mint {
             self.pipeline_fee
@@ -590,7 +621,8 @@ pub struct RouteArgs {
     pub amount_in: u64,
     /// The least the trader must keep from the last hop.
     pub min_amount_out: u64,
-    /// Charged once, on the first hop's input.
+    /// Charged once, at the first hop whose input or output is the mint
+    /// `integrator_fee_account` holds.
     pub integrator_fee_bps: u16,
 }
 
@@ -613,6 +645,7 @@ pub struct RouteResult {
     pub net_sent: u64,
     /// What the trader keeps from the last hop.
     pub amount_out: u64,
+    /// In the mint `integrator_fee_account` holds.
     pub integrator_fee: u64,
     /// Pipeline's fee taken in the route's input mint: the first hop's fee when that hop
     /// pays it on its input, otherwise 0.
@@ -625,11 +658,24 @@ impl RouteResult {
 
     /// What the route charged the trader in its input mint: `net_sent` plus both fees taken
     /// in it. As for [`SwapResult::spent`], this is what was charged, not the input
-    /// account's balance change. Saturates rather than overflows.
+    /// account's balance change. Saturates rather than overflows. For a route with no
+    /// integrator, or one paid in the route's input mint; otherwise use
+    /// [`Self::spent_with_integrator`].
     pub fn spent(&self) -> u64 {
         self.net_sent
             .saturating_add(self.input_pipeline_fee)
             .saturating_add(self.integrator_fee)
+    }
+
+    /// [`Self::spent`] for a route whose integrator fee account holds `integrator_mint`:
+    /// the integrator's fee counts only when that is the route's input mint. Paid in any
+    /// other mint, it is already netted out of `amount_out`.
+    pub fn spent_with_integrator(&self, input_mint: &Pubkey, integrator_mint: &Pubkey) -> u64 {
+        if integrator_mint == input_mint {
+            self.spent()
+        } else {
+            self.net_sent.saturating_add(self.input_pipeline_fee)
+        }
     }
 
     /// Decodes the router's return data.

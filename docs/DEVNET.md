@@ -8,7 +8,7 @@ constant-product pool) that anyone can create markets on.
 | Router | [`PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34`](https://orbmarkets.io/address/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34/history?cluster=devnet) |
 | Example strategy | [`yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx`](https://orbmarkets.io/address/yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx/history?cluster=devnet) |
 | Listing fee | 0.01 devnet SOL, once per strategy program |
-| Swap fee | 0.25% of the input, on every swap through the router |
+| Swap fee | 0.25% of every swap through the router, taken in the market's fee mint (SOL on a SOL market) when that is what the trade pays out, and otherwise from the input |
 
 Devnet programs can be upgraded or reset without notice while Pipeline is pre-release.
 

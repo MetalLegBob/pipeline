@@ -67,7 +67,7 @@ transfer-hook accounts. `SwapAccounts::from_router_order` reads them in this ord
 | 9, 10 | input and output token programs | no | SPL Token or Token-2022 |
 | 11 | fee authority | no | `["fees", market]` under the router |
 | 12 | fee account | yes | See section 3 |
-| 13 | integrator fee account | yes | Or the router's ID when there is none |
+| 13 | integrator fee account | yes | In the input or the output mint, which decides the side it is paid on; or the router's ID when there is none |
 | 14 | event authority | no | `["__event_authority"]` under the router |
 | 15 | router | no | |
 | 16.. | strategy accounts | as listed | From the strategy's `pipeline_resolve_accounts`; an output mint's hook accounts go here too |
@@ -89,11 +89,15 @@ input otherwise. A market that declares no fee mint and trades wrapped SOL takes
 SOL. So:
 
 - **Fee on the input:** `fee_account` is the fee authority's associated token account in
-  the input mint. You part with `amount_in` plus 0.25% (rounded up) plus any integrator
-  fee.
+  the input mint. You part with `amount_in` plus 0.25% (rounded up).
 - **Fee on the output:** `fee_account` is the fee authority's associated token account in
-  the output mint. You part with `amount_in` (plus any integrator fee, always on the
-  input); the fee comes out of what arrived, and `min_amount_out` applies to what you keep.
+  the output mint. You part with `amount_in`; the fee comes out of what arrived, and
+  `min_amount_out` applies to what you keep.
+
+An integrator fee is separate: it is paid in the mint its account holds, on top of
+`amount_in` for the input mint or out of what arrived for the output mint. If your program's
+caller chooses the integrator account, they choose that side too. `min_amount_out` still
+bounds what you keep, but read the results with the `_with_integrator` methods below.
 
 Off-chain, `pipeline_client::FeeSide::of(&market, &output_mint)` and the SDK pick the side.
 On-chain, `pipeline_cpi::read_market(market)?.fee_side(output_mint)` reads it from the
@@ -164,14 +168,19 @@ other program (`CpiError::NoRouterResult`). If you invoke the router yourself, c
 | `net_sent` | The input the swap was charged for, excluding fees |
 | `received` | What arrived in the output account, before any fee taken from it |
 | `pipeline_fee` | Pipeline's fee, in `fee_mint` |
-| `integrator_fee` | The integrator's fee, in the input mint |
+| `integrator_fee` | The integrator's fee, in the mint its account holds |
 | `fee_mint` | The input mint, or the output mint when the fee was taken in the output |
 
 `result.kept(output_mint)` is what you keep and `result.spent(input_mint)` what the swap
-charged you in the input mint. `RouteResult` has `net_sent` (the first hop's input),
+charged you in the input mint, for a swap with no integrator fee or one on the input. When
+the integrator's account may hold the output mint, use
+`result.kept_with_integrator(output_mint, integrator_mint)` and
+`result.spent_with_integrator(input_mint, integrator_mint)`, where `integrator_mint` is the
+mint of the account you passed: the result doesn't repeat it. `RouteResult` has `net_sent` (the first hop's input),
 `amount_out` (what you keep from the last hop), `integrator_fee` and `input_pipeline_fee`
 (Pipeline's fee taken in the input mint: the first hop's fee if it paid on its input,
-otherwise 0); `result.spent()` adds them up. The router also emits a `SwapEvent` per hop,
+otherwise 0); `result.spent()` adds them up, and `result.spent_with_integrator` leaves out an
+integrator fee that wasn't in the input mint. The router also emits a `SwapEvent` per hop,
 which indexers find in your transaction like any other swap.
 
 What the results don't say:

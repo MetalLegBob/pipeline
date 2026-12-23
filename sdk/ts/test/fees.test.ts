@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
     amountForBudget,
+    amountForInputBudget,
     ceilBps,
     keptAfterOutputFee,
+    maxInputSpend,
     maxTotalSpend,
     pipelineFee,
     receivedForKept,
@@ -39,6 +41,36 @@ describe('fees match Rust', () => {
                 BigInt(c.result),
             );
         }
+    });
+});
+
+describe('fees on either side match Rust', () => {
+    it('maxInputSpend, amountForInputBudget and receivedForKept', () => {
+        for (const c of fixtures.fees.sides) {
+            const [amount, bps] = [BigInt(c.amount), c.integratorFeeBps];
+            const sides = { pipeline: c.pipelineSide, integrator: c.integratorSide };
+            const label = JSON.stringify(c);
+            expect(maxInputSpend(amount, bps, sides), label).toBe(optionalBigint(c.maxInputSpend));
+            expect(amountForInputBudget(amount, bps, sides), label).toBe(BigInt(c.amountForInputBudget));
+            expect(receivedForKept(amount, bps, sides), label).toBe(optionalBigint(c.receivedForKept));
+        }
+    });
+
+    it('a whole balance can be sold when both fees are in the output', () => {
+        const balance = 1_234_567_891n;
+        const sides = { pipeline: 'output', integrator: 'output' } as const;
+        expect(amountForInputBudget(balance, 100, sides)).toBe(balance);
+        expect(amountForBudget(balance, 100)).toBeLessThan(balance);
+    });
+
+    it('receivedForKept leaves what was asked for', () => {
+        const sides = { pipeline: 'output', integrator: 'output' } as const;
+        for (const kept of [1n, 2n, 399n, 1_000_000n, 123_456_789n]) {
+            const received = receivedForKept(kept, 100, sides)!;
+            expect(keptAfterOutputFee(received, 100, sides) >= kept).toBe(true);
+            expect(keptAfterOutputFee(received - 1n, 100, sides) < kept).toBe(true);
+        }
+        expect(receivedForKept(1n, 9_975, sides)).toBeNull();
     });
 });
 

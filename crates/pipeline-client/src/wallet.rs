@@ -5,7 +5,7 @@ use crate::{
     init_fee_account, pda, swap_with_fee_side, AccountMeta, FeeSide, Instruction, Pubkey,
     SwapAccounts, SwapArgs, ASSOCIATED_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID,
 };
-use pipeline_strategy_interface::fees;
+use pipeline_strategy_interface::{fees, BPS_DENOMINATOR, PIPELINE_FEE_BPS};
 
 /// Wrapped SOL (SPL Token).
 pub const NATIVE_MINT: Pubkey = crate::pubkey!("So11111111111111111111111111111111111111112");
@@ -85,18 +85,121 @@ pub fn close_token_account(
     )
 }
 
-/// The most a swap can take from the trader's input account: `amount_in` plus the
-/// integrator's fee on it, plus Pipeline's fee when Pipeline takes it in the input. With
-/// [`FeeSide::Output`] Pipeline's fee comes out of what the trader receives, so the input
-/// pays only the integrator's fee. `None` if the total doesn't fit in a u64.
+/// The most a swap can take from the trader's input account when the integrator's fee is
+/// taken in the input too: [`max_input_spend_sides`] with [`FeeSide::Input`] for it.
 pub fn max_input_spend(amount_in: u64, integrator_fee_bps: u16, side: FeeSide) -> Option<u64> {
-    match side {
-        FeeSide::Input => fees::max_total_spend(amount_in, integrator_fee_bps),
-        FeeSide::Output => {
-            let integrator = fees::ceil_bps(amount_in, integrator_fee_bps as u64)?;
-            amount_in.checked_add(integrator)
-        }
+    max_input_spend_sides(amount_in, integrator_fee_bps, side, FeeSide::Input)
+}
+
+/// The most a swap can take from the trader's input account: `amount_in`, plus Pipeline's
+/// fee on it when `pipeline_side` is the input, plus the integrator's when
+/// `integrator_side` is. A fee taken in the output comes out of what the trader receives
+/// instead. `None` if the total doesn't fit in a u64.
+pub fn max_input_spend_sides(
+    amount_in: u64,
+    integrator_fee_bps: u16,
+    pipeline_side: FeeSide,
+    integrator_side: FeeSide,
+) -> Option<u64> {
+    let (pipeline, integrator) = fees_on(
+        FeeSide::Input,
+        amount_in,
+        integrator_fee_bps,
+        pipeline_side,
+        integrator_side,
+    )?;
+    amount_in.checked_add(pipeline)?.checked_add(integrator)
+}
+
+/// The largest `SwapArgs::amount_in` whose [`max_input_spend_sides`] stays within
+/// `budget`. To sell a whole balance, pass it as the budget: with both fees in the output
+/// this is all of it, and otherwise what leaves room for the fees on the input (at most
+/// two units may be left over from rounding).
+pub fn amount_for_input_budget(
+    budget: u64,
+    integrator_fee_bps: u16,
+    pipeline_side: FeeSide,
+    integrator_side: FeeSide,
+) -> u64 {
+    let mut rate = BPS_DENOMINATOR as u128;
+    if pipeline_side == FeeSide::Input {
+        rate += PIPELINE_FEE_BPS as u128;
     }
+    if integrator_side == FeeSide::Input {
+        rate += integrator_fee_bps as u128;
+    }
+    // The exact-rate estimate ignores that fees round up, so it is never too small; step
+    // down past the rounding.
+    let mut amount = (budget as u128 * BPS_DENOMINATOR as u128 / rate) as u64;
+    while max_input_spend_sides(amount, integrator_fee_bps, pipeline_side, integrator_side)
+        .is_none_or(|spend| spend > budget)
+    {
+        amount -= 1;
+    }
+    amount
+}
+
+/// The smallest amount arriving in the trader's output account that leaves them at least
+/// `kept` after the fees taken there. An exact-out swap asks the strategy for this much.
+/// `None` if no u64 amount does (fees of 100% or more leave nothing).
+pub fn received_for_kept(
+    kept: u64,
+    integrator_fee_bps: u16,
+    pipeline_side: FeeSide,
+    integrator_side: FeeSide,
+) -> Option<u64> {
+    if kept == 0 {
+        return Some(0);
+    }
+    let mut rate = 0;
+    if pipeline_side == FeeSide::Output {
+        rate += PIPELINE_FEE_BPS;
+    }
+    if integrator_side == FeeSide::Output {
+        rate += integrator_fee_bps as u64;
+    }
+    let left = BPS_DENOMINATOR.checked_sub(rate).filter(|left| *left > 0)?;
+    // The exact-rate estimate ignores that fees round up, so nothing smaller can do; step
+    // up past the rounding. Each fee rounds up by less than one unit, so this takes at
+    // most `2 × 10,000 / left` steps.
+    let estimate = (kept as u128 * BPS_DENOMINATOR as u128).div_ceil(left as u128);
+    let mut received = u64::try_from(estimate).ok()?;
+    loop {
+        let (pipeline, integrator) = fees_on(
+            FeeSide::Output,
+            received,
+            integrator_fee_bps,
+            pipeline_side,
+            integrator_side,
+        )?;
+        let fees = pipeline.checked_add(integrator)?;
+        if received.checked_sub(fees).is_some_and(|left| left >= kept) {
+            return Some(received);
+        }
+        received = received.checked_add(1)?;
+    }
+}
+
+/// Pipeline's and the integrator's fees on `amount` for those of them taken on `side`,
+/// 0 for the others. `None` if the integrator's doesn't fit in a u64.
+fn fees_on(
+    side: FeeSide,
+    amount: u64,
+    integrator_fee_bps: u16,
+    pipeline_side: FeeSide,
+    integrator_side: FeeSide,
+) -> Option<(u64, u64)> {
+    let pipeline = if pipeline_side == side {
+        fees::pipeline_fee(amount)
+    } else {
+        0
+    };
+    let integrator = if integrator_side == side {
+        fees::ceil_bps(amount, integrator_fee_bps as u64)?
+    } else {
+        0
+    };
+    Some((pipeline, integrator))
 }
 
 /// Everything a trader's transaction needs for one swap, in order:
@@ -142,7 +245,20 @@ pub fn swap_with_setup_fee_side(
     wrap_sol: bool,
     side: FeeSide,
 ) -> Vec<Instruction> {
-    setup(accounts, args, wrap_sol, side, 0)
+    swap_with_setup_sides(accounts, args, wrap_sol, side, FeeSide::Input)
+}
+
+/// [`swap_with_setup_fee_side`] for an integrator whose fee account holds the mint on
+/// `integrator_side` (see [`FeeSide::of_integrator`]). The side only changes how much SOL is
+/// wrapped for a wrapped-SOL input; the router reads it from the account itself.
+pub fn swap_with_setup_sides(
+    accounts: &SwapAccounts,
+    args: &SwapArgs,
+    wrap_sol: bool,
+    side: FeeSide,
+    integrator_side: FeeSide,
+) -> Vec<Instruction> {
+    setup(accounts, args, wrap_sol, side, integrator_side, 0)
 }
 
 /// [`swap_with_setup_fee_side`] with `wrap_sol`, for a caller that knows how much wrapped
@@ -159,7 +275,14 @@ pub fn swap_with_setup_top_up(
     side: FeeSide,
     wrapped_input_balance: u64,
 ) -> Vec<Instruction> {
-    setup(accounts, args, true, side, wrapped_input_balance)
+    setup(
+        accounts,
+        args,
+        true,
+        side,
+        FeeSide::Input,
+        wrapped_input_balance,
+    )
 }
 
 fn setup(
@@ -167,6 +290,7 @@ fn setup(
     args: &SwapArgs,
     wrap_sol: bool,
     side: FeeSide,
+    integrator_side: FeeSide,
     wrapped_input_balance: u64,
 ) -> Vec<Instruction> {
     let trader = accounts.trader;
@@ -192,8 +316,13 @@ fn setup(
         ));
     }
     if wrap_input {
-        let most = max_input_spend(args.amount_in, args.integrator_fee_bps, side)
-            .expect("fees on a u64 amount fit in a u64");
+        let most = max_input_spend_sides(
+            args.amount_in,
+            args.integrator_fee_bps,
+            side,
+            integrator_side,
+        )
+        .expect("fees on a u64 amount fit in a u64");
         let native_ata = pda::associated_token(&trader, &NATIVE_MINT, &TOKEN_PROGRAM_ID);
         if accounts.trader_input == native_ata {
             instructions.push(create_associated_token_idempotent(
@@ -311,6 +440,83 @@ mod tests {
 
     fn programs(instructions: &[Instruction]) -> Vec<Pubkey> {
         instructions.iter().map(|ix| ix.program_id).collect()
+    }
+
+    const SIDES: [(FeeSide, FeeSide); 4] = [
+        (FeeSide::Input, FeeSide::Input),
+        (FeeSide::Input, FeeSide::Output),
+        (FeeSide::Output, FeeSide::Input),
+        (FeeSide::Output, FeeSide::Output),
+    ];
+
+    /// The amount for a budget fits in it, and one more would not, on every pair of sides.
+    #[test]
+    fn a_budget_is_used_up_on_every_pair_of_sides() {
+        for (pipeline, integrator) in SIDES {
+            for bps in [0, 1, 50, 100, 9_999, 10_000, u16::MAX] {
+                for budget in [
+                    0,
+                    1,
+                    2,
+                    3,
+                    399,
+                    400,
+                    401,
+                    1_000_003,
+                    10u64.pow(15),
+                    u64::MAX,
+                ] {
+                    let spend = |amount| max_input_spend_sides(amount, bps, pipeline, integrator);
+                    let amount = amount_for_input_budget(budget, bps, pipeline, integrator);
+                    assert!(spend(amount).unwrap() <= budget);
+                    if let Some(more) = amount.checked_add(1) {
+                        assert!(spend(more).is_none_or(|spend| spend > budget));
+                    }
+                }
+            }
+        }
+        let whole = 1_234_567_891;
+        assert_eq!(
+            amount_for_input_budget(whole, 100, FeeSide::Output, FeeSide::Output),
+            whole
+        );
+    }
+
+    /// The amount to receive leaves what was asked for, and nothing smaller does.
+    #[test]
+    fn the_amount_to_receive_is_the_smallest_that_leaves_enough() {
+        for (pipeline, integrator) in SIDES {
+            for bps in [0, 1, 50, 100, 5_000, 9_974, 9_975, 9_999, 10_000, u16::MAX] {
+                let kept_of = |received| {
+                    let (a, b) =
+                        fees_on(FeeSide::Output, received, bps, pipeline, integrator).unwrap();
+                    received as i128 - a as i128 - b as i128
+                };
+                for kept in [0, 1, 2, 7, 399, 1_000] {
+                    match received_for_kept(kept, bps, pipeline, integrator) {
+                        Some(received) => {
+                            assert!(kept_of(received) >= kept as i128);
+                            // Every smaller amount, not just the next: what is kept can
+                            // drop by one when both fees round up together.
+                            for less in received.saturating_sub(50_000)..received {
+                                assert!(kept_of(less) < kept as i128);
+                            }
+                        }
+                        None => {
+                            let pipeline = (pipeline == FeeSide::Output) as u32 * 25;
+                            assert!(integrator == FeeSide::Output);
+                            assert!(pipeline + bps as u32 >= 10_000);
+                        }
+                    }
+                }
+            }
+        }
+        let out = FeeSide::Output;
+        assert_eq!(received_for_kept(u64::MAX, 0, out, out), None);
+        assert_eq!(
+            received_for_kept(u64::MAX, 0, FeeSide::Input, FeeSide::Input),
+            Some(u64::MAX)
+        );
     }
 
     #[test]

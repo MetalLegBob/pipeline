@@ -279,6 +279,20 @@ fn results_decode_like_the_router_encodes_them() {
     assert_eq!(decoded.kept(&Pubkey::new_unique()), 2_000);
     assert_eq!(decoded.spent(&ours(&fee_mint)), 1_012);
     assert_eq!(decoded.spent(&Pubkey::new_unique()), 1_007);
+    // An integrator is paid in the mint their account holds.
+    let (output, input) = (ours(&fee_mint), Pubkey::new_unique());
+    assert_eq!(decoded.kept_with_integrator(&output, &output), 1_988);
+    assert_eq!(decoded.kept_with_integrator(&output, &input), 1_995);
+    assert_eq!(decoded.spent_with_integrator(&input, &output), 1_000);
+    assert_eq!(decoded.spent_with_integrator(&input, &input), 1_007);
+    let routed = RouteResult {
+        net_sent: 1_000,
+        amount_out: 900,
+        integrator_fee: 7,
+        input_pipeline_fee: 3,
+    };
+    assert_eq!(routed.spent_with_integrator(&input, &input), 1_010);
+    assert_eq!(routed.spent_with_integrator(&input, &output), 1_003);
 
     let route = client::RouteResult {
         net_sent: 10,

@@ -24,7 +24,8 @@ possible input; every account-level property passes its tests against the real r
 
 The swap's measurement and fee arithmetic lives in one pure function,
 `pipeline_strategy_interface::settlement::settle`, which the router calls; that is what
-makes it provable. Kani's SAT back end can't relate a division's output to its inputs over
+makes it provable. Fees taken in the output have their own variants
+(`settlement::settle_fee_on_output`, `output_integrator::settle`), with their own proofs. Kani's SAT back end can't relate a division's output to its inputs over
 the full 64-bit range, so the fee rounding is proven with Z3 over the integers instead, and
 the Kani proofs of `settle` use the fee function's proven contract. Those full-domain Kani
 harnesses stay in the code behind `--cfg kani_full`; their bounded versions run by default.
@@ -32,7 +33,7 @@ harnesses stay in the code behind `--cfg kani_full`; their bounded versions run 
 Run them:
 
 ```sh
-cargo kani -p pipeline-strategy-interface -Z unstable-options -Z stubbing   # 45 proofs, ~2 min
+cargo kani -p pipeline-strategy-interface -Z unstable-options -Z stubbing   # 51 proofs, several minutes
 python -m venv /tmp/z3 && /tmp/z3/bin/pip install z3-solver
 /tmp/z3/bin/python programs/pipeline-strategy-interface/proofs/fee_maths_z3.py  # 13 proofs, ~6 s
 cargo test -p pipeline-strategy-interface -p pipeline-tests                  # Proptest + LiteSVM
@@ -54,7 +55,9 @@ solana-verify get-program-hash -u <cluster> PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXid
 ```
 
 The last two hashes match when the deployed router was built from the commit you checked
-out. The Docker image and platform tools are pinned in `programs/Cargo.toml`
+out. The router on devnet is built from tag `v0.6.0`, with hash
+`1a240ae62a47adeffd89caf0062b6daa89ca0a80ead1c3536de26820b93323f8`; `main` is ahead of it by the
+change that lets an integrator be paid in the output mint, so check out the tag to compare. The Docker image and platform tools are pinned in `programs/Cargo.toml`
 (`[workspace.metadata.cli]` and `[workspace.metadata.solana]`).
 
 Two things keep the bytes stable:
@@ -108,6 +111,7 @@ yourself as above.
 | `amount_for_budget` is monotone in budget and rate | Proptest |
 | Integrator fees above 100% fail cleanly (`MathOverflow`) | Z3, LiteSVM |
 | Every hop of a route pays its own fee | Proptest, LiteSVM |
+| With fees in the output: the trader keeps at least the minimum, and the fees never exceed what arrived | Kani, LiteSVM |
 
 **Credited input (`credited_input`, every input)**
 
@@ -121,7 +125,7 @@ yourself as above.
 
 | Property | How |
 |---|---|
-| Pipeline's fee goes only to this market's fee account for the input mint | LiteSVM |
+| Pipeline's fee goes only to this market's fee account for the mint the fee is taken in | LiteSVM |
 | The event and return data equal what actually moved | LiteSVM |
 | Every account aliasing the checks allow either fails or keeps the guarantees above | LiteSVM |
 | Exact-out: refused if unsupported; a refund lowers the fee base exactly | LiteSVM, Proptest |

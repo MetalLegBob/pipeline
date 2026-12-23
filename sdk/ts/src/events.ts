@@ -42,17 +42,30 @@ export type SwapEvent = {
     mode: number;
     /** Input the trader parted with, excluding fees. */
     netSent: bigint;
-    /** Output that arrived in the trader's output account. */
+    /** Output that arrived in the trader's output account; {@link swapEventKept} is what they kept. */
     received: bigint;
     /** In `feeMint`: the input mint, or the output mint when the fee is taken there. */
     pipelineFee: bigint;
     integrator: Address | null;
+    /** In `integratorFeeMint`. */
     integratorFee: bigint;
     slot: bigint;
     unixTimestamp: bigint;
     /** The mint Pipeline's fee was taken in. */
     feeMint: Address;
+    /**
+     * The mint the integrator's fee was taken in: the output mint when their account holds
+     * it, and the input mint otherwise (also when there is no fee).
+     */
+    integratorFeeMint: Address;
 };
+
+/** What the trader kept of `received`, after the fees taken in the output. */
+export function swapEventKept(event: SwapEvent): bigint {
+    const pipelineFee = event.feeMint === event.outputMint ? event.pipelineFee : 0n;
+    const integratorFee = event.integratorFeeMint === event.outputMint ? event.integratorFee : 0n;
+    return event.received - pipelineFee - integratorFee;
+}
 
 export type StrategyRegistered = {
     strategy: Address;
@@ -106,7 +119,7 @@ export type PipelineEventType = PipelineEvent['type'];
 const pubkey = getAddressCodec;
 
 export function getSwapEventCodec(): Codec<SwapEvent> {
-    return getStructCodec([...swapEventV1Fields(), ['feeMint', pubkey()]]);
+    return getStructCodec([...swapEventV1Fields(), ['feeMint', pubkey()], ['integratorFeeMint', pubkey()]]);
 }
 
 // The swap event's fields before the fee mint was added.
@@ -129,16 +142,21 @@ function swapEventV1Fields() {
 }
 
 /**
- * Decodes a swap event body in the current layout, or in the layout before the fee mint
- * (its fee was always in the input mint), so indexers can read a router's whole history.
+ * Decodes a swap event body in the current layout or either earlier one: before the
+ * integrator's fee mint, and before Pipeline's. Until its field existed, each fee was always
+ * in the input mint. Indexers can read a router's whole history with this.
  */
 function decodeSwapEvent(body: ReadonlyUint8Array): SwapEvent | null {
     const current = decodeExact(getSwapEventCodec(), body);
     if (current !== null) {
         return current;
     }
+    const v2 = decodeExact(getStructCodec([...swapEventV1Fields(), ['feeMint', pubkey()]]), body);
+    if (v2 !== null) {
+        return { ...v2, integratorFeeMint: v2.inputMint };
+    }
     const v1 = decodeExact(getStructCodec([...swapEventV1Fields()]), body);
-    return v1 === null ? null : { ...v1, feeMint: v1.inputMint };
+    return v1 === null ? null : { ...v1, feeMint: v1.inputMint, integratorFeeMint: v1.inputMint };
 }
 
 export function getStrategyRegisteredCodec(): Codec<StrategyRegistered> {

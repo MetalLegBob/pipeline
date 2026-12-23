@@ -124,6 +124,9 @@ pub struct QuoteRequest {
     pub amount: u64,
     pub trader: Option<Pubkey>,
     pub integrator_fee_bps: u16,
+    /// The side the integrator is paid on, which the router takes from the mint their fee
+    /// account holds ([`client::FeeSide::of_integrator`]).
+    pub integrator_side: client::FeeSide,
     pub extra: Vec<u8>,
 }
 
@@ -137,12 +140,12 @@ pub struct TraderQuote {
     /// Pipeline's fee, in the input mint or, with `fee_side == Output`, the output mint.
     pub pipeline_fee: u64,
     pub fee_side: client::FeeSide,
+    /// The integrator's fee, in the mint on the request's `integrator_side`.
     pub integrator_fee: u64,
-    /// What the trader parts with in the input mint: `net_sent`, the integrator fee, and
-    /// Pipeline's fee when it is taken in the input.
+    /// What the trader parts with in the input mint: `net_sent` and the fees taken in the
+    /// input.
     pub total_spend: u64,
-    /// What the trader keeps in their output account (after Pipeline's fee when it is
-    /// taken in the output).
+    /// What the trader keeps in their output account, after the fees taken in the output.
     pub amount_out: u64,
     /// Exact-out only: what the strategy sends (`SwapArgs::amount_out`).
     pub strategy_amount_out: u64,
@@ -462,11 +465,14 @@ impl Quoter {
                         "market does not support exact-out".into(),
                     ));
                 }
-                // With the fee in the output, the trader must still keep `amount`.
-                let arrive = match fee_side {
-                    client::FeeSide::Output => received_for_kept(request.amount)?,
-                    client::FeeSide::Input => request.amount,
-                };
+                // The trader must still keep `amount` after the fees taken in the output.
+                let arrive = client::wallet::received_for_kept(
+                    request.amount,
+                    request.integrator_fee_bps,
+                    fee_side,
+                    request.integrator_side,
+                )
+                .ok_or(QuoteError::Overflow)?;
                 let send = gross_for_net(&output_fee, epoch, arrive)?;
                 let trade = Self::trade_request(market, request, send)?;
                 let (quote, units) = self.quote_strategy(market, &trade, strategy_accounts)?;
@@ -481,20 +487,29 @@ impl Quoter {
         let refund_arrives = refund - transfer_fee(&input_fee, epoch, refund)?;
         let net_sent = amount_in - refund_arrives;
 
-        let integrator_fee = fees::ceil_bps(net_sent, request.integrator_fee_bps as u64)
-            .ok_or(QuoteError::Overflow)?;
         let arrives_out = quote.amount_out - transfer_fee(&output_fee, epoch, quote.amount_out)?;
-        let (pipeline_fee, input_side_fee, amount_out) = match fee_side {
-            client::FeeSide::Input => (
-                fees::pipeline_fee(net_sent),
-                fees::pipeline_fee(net_sent),
-                arrives_out,
-            ),
-            client::FeeSide::Output => {
-                let fee = fees::pipeline_fee(arrives_out);
-                (fee, 0, arrives_out - fee)
-            }
+        let charged = |side| match side {
+            client::FeeSide::Input => net_sent,
+            client::FeeSide::Output => arrives_out,
         };
+        let pipeline_fee = fees::pipeline_fee(charged(fee_side));
+        let integrator_fee = fees::ceil_bps(
+            charged(request.integrator_side),
+            request.integrator_fee_bps as u64,
+        )
+        .ok_or(QuoteError::Overflow)?;
+        let fees_on = |side| {
+            let pipeline = if fee_side == side { pipeline_fee } else { 0 };
+            let integrator = if request.integrator_side == side {
+                integrator_fee
+            } else {
+                0
+            };
+            pipeline.checked_add(integrator).ok_or(QuoteError::Overflow)
+        };
+        let amount_out = arrives_out
+            .checked_sub(fees_on(client::FeeSide::Output)?)
+            .ok_or_else(|| QuoteError::Invalid("the fees are more than the output".into()))?;
         Ok(TraderQuote {
             amount_in,
             net_sent,
@@ -502,8 +517,7 @@ impl Quoter {
             fee_side,
             integrator_fee,
             total_spend: net_sent
-                .checked_add(input_side_fee)
-                .and_then(|t| t.checked_add(integrator_fee))
+                .checked_add(fees_on(client::FeeSide::Input)?)
                 .ok_or(QuoteError::Overflow)?,
             amount_out,
             strategy_amount_out,
@@ -649,29 +663,6 @@ fn transfer_fee(
             .ok_or(QuoteError::Overflow),
         None => Ok(0),
     }
-}
-
-/// The smallest amount arriving in the trader's output account that leaves at least
-/// `kept` after Pipeline's fee is taken from it.
-fn received_for_kept(kept: u64) -> Result<u64, QuoteError> {
-    if kept == 0 {
-        return Ok(0);
-    }
-    // `r - ceil(r × 25 / 10,000) >= kept`; start from the exact-rate estimate.
-    let rate = fees_denominator() - psi::PIPELINE_FEE_BPS as u128;
-    let mut received = u64::try_from((kept as u128 * fees_denominator()).div_ceil(rate))
-        .map_err(|_| QuoteError::Overflow)?;
-    while received - fees::pipeline_fee(received) < kept {
-        received = received.checked_add(1).ok_or(QuoteError::Overflow)?;
-    }
-    while received > kept && received - 1 - fees::pipeline_fee(received - 1) >= kept {
-        received -= 1;
-    }
-    Ok(received)
-}
-
-fn fees_denominator() -> u128 {
-    psi::BPS_DENOMINATOR as u128
 }
 
 /// The smallest gross amount whose transfer delivers at least `net`.

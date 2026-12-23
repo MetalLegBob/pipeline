@@ -253,6 +253,7 @@ fn resolved_swap(w: &World) -> ResolvedSwap {
         strategy_amount_out: expected_out,
         pipeline_fee: fees::pipeline_fee(SWAP),
         integrator_fee: fees::ceil_bps(SWAP, INTEGRATOR_FEE_BPS as u64).unwrap(),
+        integrator_side: client::FeeSide::Input,
     };
     let transfers = hooks::swap_transfers(&accounts, FeeSide::Input, m.vault_b, m.pool, amounts);
     assert_eq!(
@@ -388,6 +389,7 @@ fn output_side_fee_adds_its_transfer() {
         strategy_amount_out: 900,
         pipeline_fee: 3,
         integrator_fee: 0,
+        integrator_side: client::FeeSide::Input,
     };
     let transfers = hooks::swap_transfers(&accounts, FeeSide::Output, m.vault_b, m.pool, amounts);
     assert_eq!(transfers.input.len(), 1);
@@ -401,6 +403,61 @@ fn output_side_fee_adds_its_transfer() {
             amount: 3,
         }
     );
+}
+
+/// An integrator paid in a hooked output mint: the hook also runs for their transfer, so
+/// the swap needs its accounts, and with them everyone is paid.
+#[test]
+fn an_integrator_is_paid_in_a_hooked_output() {
+    let mut w = world();
+    let m = &w.market;
+    let mut accounts = cp_swap_accounts(
+        m,
+        &w.trader.pubkey(),
+        &m.mint_a,
+        &w.trader_a,
+        &m.mint_b,
+        &w.trader_b,
+    );
+    let (mint_b, vault_b, pool) = (m.mint_b, m.vault_b, m.pool);
+    let integrator = w
+        .env
+        .create_ata(&Pubkey::new_unique(), &mint_b, &TOKEN_2022);
+    accounts.integrator_fee_account = Some(integrator);
+    let out = cp_out(RESERVE, RESERVE, SWAP, FEE_BPS);
+    let amounts = SwapAmounts {
+        amount_in: SWAP,
+        strategy_amount_out: out,
+        pipeline_fee: fees::pipeline_fee(SWAP),
+        integrator_fee: fees::ceil_bps(out, 100).unwrap(),
+        integrator_side: FeeSide::Output,
+    };
+    let transfers = hooks::swap_transfers(&accounts, FeeSide::Input, vault_b, pool, amounts);
+    assert_eq!(transfers.output.len(), 2);
+    accounts.input_hook_accounts = resolve(&w.env, &transfers.input);
+    let base = accounts.strategy_accounts.clone();
+    for listed in [1, 2] {
+        accounts.strategy_accounts = base.clone();
+        hooks::merge(
+            &mut accounts.strategy_accounts,
+            resolve(&w.env, &transfers.output[..listed]),
+        );
+        let args = client::SwapArgs {
+            integrator_fee_bps: 100,
+            input_hook_accounts: accounts.input_hook_accounts.len() as u8,
+            ..exact_in(SWAP, 1)
+        };
+        let result = send_swap(&mut w, client::swap(&accounts, &args));
+        if listed == 1 {
+            assert!(result.is_err(), "the integrator's transfer is missing");
+            continue;
+        }
+        let event = swap_events(&result.expect("swap")).pop().unwrap();
+        assert_eq!(event.integrator_fee, amounts.integrator_fee);
+        assert_eq!(event.integrator_fee_mint, mint_b);
+        assert_eq!(w.env.token_balance(&integrator), event.integrator_fee);
+        assert_eq!(w.env.token_balance(&w.trader_b), event.kept());
+    }
 }
 
 /// An exact-out swap of A for `out` of B, allowing `slippage` more input than the strategy
@@ -423,6 +480,7 @@ fn resolved_exact_out(w: &World, out: u64, slippage: u64, with_refund: bool) -> 
         strategy_amount_out: out,
         pipeline_fee: fees::pipeline_fee(kept),
         integrator_fee: 0,
+        integrator_side: client::FeeSide::Input,
     };
     // The CP pool owns its vaults and transfers from them as itself.
     let refund = InputRefund {
@@ -549,6 +607,7 @@ fn fees_of_zero_are_not_resolved() {
         strategy_amount_out: 0,
         pipeline_fee: fees::pipeline_fee(dust),
         integrator_fee: 0,
+        integrator_side: client::FeeSide::Input,
     };
     let transfers = hooks::swap_transfers(&accounts, FeeSide::Input, m.vault_b, m.pool, amounts);
     assert_eq!(transfers.input.len(), 2, "the vault and Pipeline's fee");
@@ -606,6 +665,7 @@ fn swap_with_input_hook(w: &World, hook: &Pubkey) -> (client::SwapAccounts, clie
         strategy_amount_out: expected_out,
         pipeline_fee: fees::pipeline_fee(SWAP),
         integrator_fee: 0,
+        integrator_side: client::FeeSide::Input,
     };
     let transfers = hooks::swap_transfers(&accounts, FeeSide::Input, m.vault_b, m.pool, amounts);
     accounts.input_hook_accounts = resolve_for(&w.env, hook, &transfers.input);

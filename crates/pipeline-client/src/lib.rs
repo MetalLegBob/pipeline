@@ -160,6 +160,7 @@ pub struct SwapResult {
     pub net_sent: u64,
     pub received: u64,
     pub pipeline_fee: u64,
+    /// In the mint of the swap's integrator fee account.
     pub integrator_fee: u64,
     /// The mint `pipeline_fee` was taken in.
     pub fee_mint: Pubkey,
@@ -477,6 +478,8 @@ pub struct SwapAccounts {
     pub output_mint: Pubkey,
     pub input_token_program: Pubkey,
     pub output_token_program: Pubkey,
+    /// The integrator's token account, in the input or the output mint. It is paid in the
+    /// mint it holds: on top of the input, or out of what the trader receives.
     pub integrator_fee_account: Option<Pubkey>,
     /// Strategy-specific accounts, as returned by `pipeline_resolve_accounts`.
     pub strategy_accounts: Vec<AccountMeta>,
@@ -484,8 +487,10 @@ pub struct SwapAccounts {
     pub input_hook_accounts: Vec<AccountMeta>,
 }
 
-/// Which side of a trade pays Pipeline's fee. The router takes it in the output when the
-/// output is the market's fee mint, and in the input otherwise.
+/// Which side of a trade a fee is taken on. Pipeline's is taken in the output when the
+/// output is the market's fee mint, and in the input otherwise ([`FeeSide::of`]); the
+/// integrator's is taken in whichever of the two mints its fee account holds
+/// ([`FeeSide::of_integrator`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FeeSide {
     #[default]
@@ -507,6 +512,16 @@ impl FeeSide {
     /// The side a trade into `output_mint` pays on, given the market's record.
     pub fn of(market: &Market, output_mint: &Pubkey) -> FeeSide {
         if market.fee_mint() == Some(*output_mint) {
+            FeeSide::Output
+        } else {
+            FeeSide::Input
+        }
+    }
+
+    /// The side an integrator is paid on: the output when their fee account holds the
+    /// output mint, and the input otherwise.
+    pub fn of_integrator(fee_account_mint: &Pubkey, output_mint: &Pubkey) -> FeeSide {
+        if fee_account_mint == output_mint {
             FeeSide::Output
         } else {
             FeeSide::Input
@@ -706,6 +721,7 @@ pub struct RouteResult {
     pub net_sent: u64,
     /// What the trader keeps from the last hop.
     pub amount_out: u64,
+    /// In the mint of the route's integrator fee account.
     pub integrator_fee: u64,
     /// Pipeline's fee taken in the route's input mint: the first hop's fee when that hop
     /// pays it on its input, otherwise 0.
@@ -716,7 +732,9 @@ pub struct RouteResult {
 /// account and mint must be the previous hop's output account and mint (the trader's own
 /// accounts). `amount_in` is what the first hop sends; later hops spend what the previous
 /// one left the trader. `min_amount_out` applies to what the trader keeps from the last
-/// hop; an integrator fee is charged once, on the first hop's input.
+/// hop. An integrator fee is charged once, at the first hop whose input or output is the
+/// mint the integrator's account holds: on the route's input, or out of what that hop
+/// delivers.
 pub fn route(
     trader: &Pubkey,
     integrator_fee_account: Option<Pubkey>,

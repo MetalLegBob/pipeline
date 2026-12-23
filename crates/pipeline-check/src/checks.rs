@@ -709,6 +709,7 @@ impl QuoteVm {
             amount: case.amount,
             trader,
             integrator_fee_bps: 0,
+            integrator_side: client::FeeSide::Input,
             extra: p.options.extra.clone(),
         };
         let mut rounds = 1u8;
@@ -857,6 +858,7 @@ fn swap_accounts(
             strategy_amount_out: quote.strategy_amount_out,
             pipeline_fee: quote.pipeline_fee,
             integrator_fee: 0,
+            integrator_side: client::FeeSide::Input,
         },
         None => client::hooks::SwapAmounts {
             amount_in: args.amount_in,
@@ -866,6 +868,7 @@ fn swap_accounts(
                 client::FeeSide::Output => 1,
             },
             integrator_fee: 0,
+            integrator_side: client::FeeSide::Input,
         },
     };
     // What the strategy sends back: what the trader sends less what it keeps.

@@ -87,7 +87,7 @@ that accept graduations implement both. See
 | `update_metadata(uri)` | The same | Updates `metadata_uri` |
 | `create_market(init_data, max_creator_lamports)` | Anyone | Funds the `setup_payer` with up to `max_creator_lamports`, calls `pipeline_init_market` with it as payer (the creator's own signature is never passed on), checks the payer is still a plain system account, refunds what's left, then calls `pipeline_market_info` and records the `Market` |
 | `register_existing_market` | Anyone | Records a market the strategy created by itself. Both this and `create_market` refuse a vault that is the market's fee account for that vault's mint (under either token program). The check runs when a market is recorded, so records written before it was added aren't re-checked. Records are permanent |
-| `route(amount_in, min_amount_out, integrator_fee_bps, hops)` | The trader | Up to 4 exact-in hops in one instruction; each hop is checked and charged like `swap` and spends what the previous one left the trader, through the trader's own token accounts. One minimum, on the last hop's output; an integrator fee once, on the first hop's input |
+| `route(amount_in, min_amount_out, integrator_fee_bps, hops)` | The trader | Up to 4 exact-in hops in one instruction; each hop is checked and charged like `swap` and spends what the previous one left the trader, through the trader's own token accounts. One minimum, on the last hop's output; an integrator fee once, at the first hop that trades the mint the integrator's account holds |
 | `record_lookup_table` | Anyone | Records a market's frozen address lookup table in `["lookup", market]`, after checking it holds every account the router needs for the market. The first valid table stays |
 | `init_fee_account` | Anyone | Creates a market's fee account for one mint, idempotently |
 | `swap(...)` | The trader | Below |
@@ -99,7 +99,7 @@ registration. `swap`, `create_market` and `register_existing_market` don't read 
 ## A swap, step by step
 
 1. **Check.** The market and strategy match; both mints belong to the market;
-   exact-out only if the market supports it; neither fee account is the trader's input.
+   exact-out only if the market supports it; neither fee account is the trader's account it is paid from.
 2. **Snapshot** the trader's input and output balances and the market's input vault.
 3. **Send input** with `transfer_checked`, signed by the trader: `amount_in` (exact-in) or
    the maximum input (exact-out).
@@ -115,15 +115,20 @@ registration. `swap`, `create_market` and `register_existing_market` don't read 
      counts.
    - `received` = the trader's output balance after minus before.
    - Require that the trader's output balance didn't fall (even through a permanent
-     delegate), `received ≥ min_amount_out`, `trader_spent ≤ amount_in`, and
+     delegate), that `received`, less any fees taken in the output, is at least
+     `min_amount_out`, `trader_spent ≤ amount_in`, and
      `net_sent > 0` (no output for no input, and no empty swaps).
-   - This step is `pipeline_strategy_interface::settlement::settle`, a pure function, so
-     quoters can share it and its guarantees can be proven for every input.
+   - This step is a pure function in `pipeline-strategy-interface`
+     (`settlement::settle`, with variants for fees taken in the output), so quoters can
+     share it and its guarantees can be proven for every input.
 6. **Charge fees** from the trader into the market's fee account: 0.25% of what arrived,
    taken from the output, when the output is the market's fee mint (the trader keeps the
    rest, and the minimum applies to that); otherwise `ceil(net_sent × 0.25%)` from the
-   input. An optional integrator fee, at a rate the trader signs, is always taken from the
-   input. The fee transfers run the mints' transfer hooks after step 5, so the router then
+   input. An optional integrator fee, at a rate the trader signs, is taken in the mint the
+   integrator's account holds: on top of the input, or out of what arrived (the second is
+   not live on devnet yet: until the router is upgraded, it refuses such an account). The minimum
+   applies after every fee taken in the output, and fees that add up to more than arrived are
+   refused. The fee transfers run the mints' transfer hooks after step 5, so the router then
    re-reads the trader's output and refuses the swap if it fell below what was measured,
    less any fee taken from it.
 7. **Publish** a `SwapEvent` (via `emit_cpi!`, so log truncation can't lose it) and return
@@ -134,7 +139,8 @@ wrapped SOL if the market trades it, or none (every trade pays in its input).
 
 The most a swap can cost is known before signing:
 `amount_in + ceil(amount_in × 25 / 10,000) + ceil(amount_in × integrator bps / 10,000)`
-(`fees::max_total_spend`; each fee rounds up on its own). Multi-hop routes use `route`: each
+(`fees::max_total_spend`; each fee rounds up on its own), leaving out a fee taken in the
+output. Multi-hop routes use `route`: each
 hop pays 0.25% and spends exactly what the previous hop left the trader, so a route never
 dips into intermediate tokens the trader already held.
 
@@ -142,14 +148,17 @@ dips into intermediate tokens the trader already held.
 
 | Event | Fields |
 |---|---|
-| `SwapEvent` | `market`, `strategy`, `trader`, `input_mint`, `output_mint`, `mode`, `net_sent`, `received`, `pipeline_fee`, `integrator`, `integrator_fee`, `slot`, `unix_timestamp`, `fee_mint` (one per hop of a `route`) |
+| `SwapEvent` | `market`, `strategy`, `trader`, `input_mint`, `output_mint`, `mode`, `net_sent`, `received`, `pipeline_fee`, `integrator`, `integrator_fee`, `slot`, `unix_timestamp`, `fee_mint`, `integrator_fee_mint` (one per hop of a `route`) |
 | `LookupTableRecorded` | `market`, `table` |
-| `StrategyRegistered`, `MetadataUpdated` | `strategy`, `fee_paid`, `metadata_uri` |
+| `StrategyRegistered` | `strategy`, `fee_paid`, `metadata_uri` |
+| `MetadataUpdated` | `strategy`, `metadata_uri` |
 | `MarketCreated` | `market`, `strategy`, `market_state`, `mints`, `created_by` |
 | `FeesSwept` | `market`, `mint`, `amount` |
-| `ConfigChanged` | The changed field and value |
+| `ConfigChanged` | The whole config after the change: `admin`, `listing_fee_lamports`, `listing_fee_recipient`, `treasury_owner` |
 
-Decode them with `pipeline-events` (Rust) or the TypeScript SDK.
+Decode them with `pipeline-events` (Rust) or the TypeScript SDK. `integrator_fee_mint` is the
+newest field: the router on devnet doesn't send it yet. Update your decoder before the router
+is upgraded, because one that expects the old length will miss every new swap.
 
 ## Quoting
 
@@ -190,6 +199,6 @@ ones return what they know and are asked again, up to four rounds.
 - **Integrator fees have no cap.** The trader signs the rate; front-ends should show it.
 - **Loader-v4 programs** can't register; use the upgradeable loader (v3). Loader-v4 was
   abandoned in Agave 4.3 and will never be enabled.
-- **Audit.** Formally verified ([`VERIFICATION.md`](VERIFICATION.md)) and audited with
-  Stronghold of Security ([`SECURITY-AUDIT.md`](SECURITY-AUDIT.md)), after three internal
-  adversarial rounds. No external audit.
+- **Audit.** Formally verified ([`VERIFICATION.md`](VERIFICATION.md)) and audited several
+  times with automated auditors; [`SECURITY-AUDIT.md`](SECURITY-AUDIT.md) lists each one.
+  No manual audit by an outside firm.

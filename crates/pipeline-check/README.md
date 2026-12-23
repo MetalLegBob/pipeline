@@ -65,7 +65,7 @@ than the cluster's.
 Example (devnet, 2026-11-09):
 
 ```
-Pipeline check 0.6.0
+Pipeline check 0.7.0
   market    2u5ep2aLFzp2SACkG5ZLUrAkEY7vCzm2vL56Q6YiQxb9
   strategy  9mAV3pMKXx67poy98jHizWM6TEeKJ5g48ZeD83xFa1UF  sha256 062e4c0bf1c8fa0151f2d49599ae577b3fc923affb466f39a05a5fb23e8b1cfa
   router    PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34  sha256 2558d884788d5bb8df3113836dc937858249ed4f4823852b251208f5eb32237e
@@ -94,8 +94,8 @@ Result: PASS (13 pass, 0 warn, 0 fail, 1 skip)
 ## Published results
 
 - **Hosted runs.** The hosted Pipeline API runs these checks on every market, cloned from the
-  cluster exactly as above: as soon as a market is created, as soon as its strategy is
-  upgraded, and every 15 minutes. Each market gets one flag: `checks-passed` (the latest run
+  cluster exactly as above: about 30 seconds after a market is created, as soon as its
+  strategy is upgraded, and every 15 minutes. Each market gets one flag: `checks-passed` (the latest run
   against the strategy's current code had no Fail; warnings and skips are allowed),
   `checks-failed` (it had at least one) or `checks-pending` (no run for the current code has
   completed yet: a pass never carries over to new code). The full latest report is at

@@ -21,6 +21,26 @@ Line references are to these three files at `73e5ca0`. `lib.rs` means `programs/
 > permanent-delegate case the router already guarded on the input side. `MAX_LISTING_FEE_LAMPORTS`
 > is now 10 SOL (H047's placeholder was 1,000 SOL).
 
+## Later audits
+
+This report is the router-only audit of 2026-11-09. Two audits since then covered the router
+together with other code:
+
+- **HackHack (November 2026, an automated audit by Accretion).** Two router findings led to
+  changes, both low or informational: recording a market now refuses a vault that is the
+  market's own fee account (F-46, `VaultIsFeeAccount`), and `initialize_config` emits
+  `ConfigChanged` (F-57). The other router findings were rejected with a test, or accepted as
+  design. None let anyone take a trader's funds.
+- **Stronghold of Security (December 2026).** No critical or high findings, and none that lets
+  anyone take a trader's funds, Pipeline's fees or another strategy's liquidity through the
+  router.
+
+Both fixes are live on devnet since 2026-12-19 (tag `v0.6.0`).
+
+**Not audited yet:** letting an integrator be paid in the output mint, which is on `main` and
+not deployed. Its settlement maths is proven with Kani, and it is covered by integration tests
+and the router's fuzzer.
+
 ---
 
 ## Executive Summary

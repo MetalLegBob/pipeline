@@ -12,6 +12,8 @@ invoking the router's `swap` or `route` with its own PDA as the trader.
   or `RouteResult`, read from return data that must come from the router. `spent()` is
   what the router charged, not your balance change; a route can leave a later hop's refund
   in a middle account; and `RouteResult` carries only the first hop's input-side fees.
+- An integrator is paid in the mint their account holds, which may be the output. If yours
+  can be, read results with `kept_with_integrator` and `spent_with_integrator`.
 - `read_market` reads the router's `Market` record on-chain; `MarketView::fee_side` says
   which fee account a swap needs.
 - `check_token_account` checks a token account's owner and mint, refusing mints and

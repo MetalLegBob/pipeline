@@ -112,6 +112,14 @@ pub fn balance(account: &AccountInfo) -> Result<u64> {
     Ok(u64::from_le_bytes(data[64..72].try_into().unwrap()))
 }
 
+/// The mint a token account says it holds. Only the length is checked, so this picks what
+/// to do with the account; `transfer_checked` is what proves it.
+pub fn mint_of(account: &AccountInfo) -> Result<Pubkey> {
+    let data = account.try_borrow_data()?;
+    require!(data.len() >= ACCOUNT_LEN, PipelineError::BadTokenAccount);
+    Ok(Pubkey::new_from_array(data[..32].try_into().unwrap()))
+}
+
 pub fn decimals(mint: &AccountInfo) -> Result<u8> {
     let data = mint.try_borrow_data()?;
     require!(data.len() >= MINT_LEN, PipelineError::WrongTokenProgram);

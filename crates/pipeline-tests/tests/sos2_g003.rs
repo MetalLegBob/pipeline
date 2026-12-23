@@ -16,7 +16,7 @@
 //! |---|---|---|
 //! | Padding in the hook tail, new accounts each | 48 remaining | 64-account lock limit |
 //! | The same with an integrator fee | about 43–46 remaining | default 200,000 compute units |
-//! | Padding in the hook tail, one account repeated | 95 remaining | heap |
+//! | Padding in the hook tail, one account repeated | 93 remaining | heap |
 //! | The same with an integrator fee | 72 remaining | heap |
 //! | Padding in the strategy accounts, one account repeated | 124 remaining | heap |
 //! | Padding in the strategy accounts, new accounts each | 48 remaining | 64-account lock limit |
@@ -62,7 +62,7 @@ const MAX_PADDING: usize = 250;
 
 /// Heap ceilings measured on the current router. A change that lowers one fails here,
 /// so the figure published for integrators stays true.
-const HOOK_TAIL_CEILING: usize = 95;
+const HOOK_TAIL_CEILING: usize = 93;
 const HOOK_TAIL_WITH_INTEGRATOR_CEILING: usize = 72;
 const STRATEGY_ACCOUNTS_CEILING: usize = 124;
 
