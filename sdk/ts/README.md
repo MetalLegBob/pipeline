@@ -110,8 +110,9 @@ exact-out trade, ask the strategy for `receivedForKept(wanted)`.
 #### Which side pays your fee
 
 You choose, by the account you pass as `integratorFeeAccount`: one in the input mint is paid
-on top of the input, one in the output mint out of what the trader receives.
-Use an associated token account, whose address fixes its mint. To sell a whole balance, size the input with both sides:
+on top of the input, one in the output mint out of what the trader receives. Use an
+associated token account, whose address fixes its mint. To sell a whole balance, size the
+input with both sides:
 
 ```ts
 import { amountForInputBudget, feeSideOf, integratorFeeSide } from '@pipeline-sol/sdk';
