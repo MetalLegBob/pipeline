@@ -199,6 +199,8 @@ fn discriminators() -> Value {
     let router_instructions = [
         "initialize_config",
         "update_config",
+        "propose_admin",
+        "accept_admin",
         "register_strategy",
         "update_metadata",
         "create_market",
@@ -347,7 +349,6 @@ fn router_instructions() -> Value {
     ));
 
     let update = client::UpdateConfigArgs {
-        admin: Some(key(4)),
         listing_fee_lamports: None,
         listing_fee_recipient: Some(key(5)),
         treasury_owner: None,
@@ -358,7 +359,6 @@ fn router_instructions() -> Value {
             json!({
                 "admin": addr(&key(1)),
                 "args": {
-                    "admin": opt_addr(&args.admin),
                     "listingFeeLamports": opt_big(args.listing_fee_lamports),
                     "listingFeeRecipient": opt_addr(&args.listing_fee_recipient),
                     "treasuryOwner": opt_addr(&args.treasury_owner),
@@ -367,6 +367,21 @@ fn router_instructions() -> Value {
             &client::update_config(&key(1), &args),
         ));
     }
+
+    cases.push(instruction(
+        "proposeAdmin",
+        json!({
+            "admin": addr(&key(1)),
+            "payer": addr(&key(2)),
+            "newAdmin": addr(&key(4)),
+        }),
+        &client::propose_admin(&key(1), &key(2), &key(4)),
+    ));
+    cases.push(instruction(
+        "acceptAdmin",
+        json!({ "newAdmin": addr(&key(4)) }),
+        &client::accept_admin(&key(4)),
+    ));
 
     let uri = "https://example.com/strategy.json";
     cases.push(instruction(
@@ -1122,7 +1137,6 @@ fn encodings() -> Value {
 
     let update_configs = [
         client::UpdateConfigArgs {
-            admin: None,
             listing_fee_lamports: Some(u64::MAX),
             listing_fee_recipient: None,
             treasury_owner: Some(key(3)),
@@ -1133,7 +1147,6 @@ fn encodings() -> Value {
         cases.push(encoding(
             "UpdateConfigArgs",
             json!({
-                "admin": opt_addr(&args.admin),
                 "listingFeeLamports": opt_big(args.listing_fee_lamports),
                 "listingFeeRecipient": opt_addr(&args.listing_fee_recipient),
                 "treasuryOwner": opt_addr(&args.treasury_owner),

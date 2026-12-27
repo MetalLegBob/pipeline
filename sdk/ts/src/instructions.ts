@@ -3,6 +3,7 @@
 // Builders are async only because kit derives PDAs with WebCrypto.
 
 import {
+    getAddressCodec,
     AccountRole,
     getAddressEncoder,
     getProgramDerivedAddress,
@@ -47,6 +48,7 @@ import {
 import {
     associatedTokenAddress,
     configPda,
+    pendingAdminPda,
     eventAuthorityPda,
     feeAccountPda,
     feeAuthorityPda,
@@ -98,6 +100,7 @@ export async function initializeConfig(input: { admin: Address; args: ConfigArgs
             writableSigner(input.admin),
             writable(await configPda()),
             readonly(await programDataPda(PIPELINE_PROGRAM_ADDRESS)),
+            writable(input.args.listingFeeRecipient),
             readonly(SYSTEM_PROGRAM_ADDRESS),
             ...(await eventCpiAccounts()),
         ],
@@ -105,10 +108,56 @@ export async function initializeConfig(input: { admin: Address; args: ConfigArgs
     );
 }
 
+/**
+ * `update_config`: the listing fee and the fee wallets. The admin itself changes with
+ * {@link proposeAdmin} and {@link acceptAdmin}.
+ */
 export async function updateConfig(input: { admin: Address; args: UpdateConfigArgs }): Promise<PipelineInstruction> {
+    const recipient = input.args.listingFeeRecipient;
     return routerInstruction(
-        [readonlySigner(input.admin), writable(await configPda()), ...(await eventCpiAccounts())],
+        [
+            readonlySigner(input.admin),
+            writable(await configPda()),
+            // The router's own address is Anchor's way to leave an optional account out.
+            recipient === null ? readonly(PIPELINE_PROGRAM_ADDRESS) : writable(recipient),
+            ...(await eventCpiAccounts()),
+        ],
         instructionData(DISCRIMINATORS.updateConfig, getUpdateConfigArgsCodec(), input.args),
+    );
+}
+
+/**
+ * `propose_admin`: names the next admin, who takes over by signing {@link acceptAdmin}.
+ * Replaces any earlier proposal; proposing the current admin withdraws it. `payer` pays the
+ * proposal's rent and defaults to the admin.
+ */
+export async function proposeAdmin(input: {
+    admin: Address;
+    payer?: Address;
+    newAdmin: Address;
+}): Promise<PipelineInstruction> {
+    return routerInstruction(
+        [
+            readonlySigner(input.admin),
+            writableSigner(input.payer ?? input.admin),
+            readonly(await configPda()),
+            writable(await pendingAdminPda()),
+            readonly(SYSTEM_PROGRAM_ADDRESS),
+        ],
+        instructionData(DISCRIMINATORS.proposeAdmin, getAddressCodec(), input.newAdmin),
+    );
+}
+
+/** `accept_admin`, signed by the proposed admin. */
+export async function acceptAdmin(input: { newAdmin: Address }): Promise<PipelineInstruction> {
+    return routerInstruction(
+        [
+            writableSigner(input.newAdmin),
+            writable(await configPda()),
+            writable(await pendingAdminPda()),
+            ...(await eventCpiAccounts()),
+        ],
+        discriminatorOnly(DISCRIMINATORS.acceptAdmin),
     );
 }
 

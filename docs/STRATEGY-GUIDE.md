@@ -53,6 +53,8 @@ Strategy amounts are measured at your vaults:
 - **Input** is what arrives in your input vault, after any Token-2022 transfer fee.
 - **Output** is what leaves your output vault, before any transfer fee.
 
+Pay wrapped SOL with an ordinary token transfer. Sending lamports to the trader's account and calling `SyncNative` also counts as output, but if the cluster's rent has risen since the account was opened, that sync also moves the difference (about 0.0006 SOL) into the account's rent reserve, and the trader is credited that much less.
+
 Clients convert to the trader's view.
 
 - **Exact-in:** `trade.amount` is what the router sent (`amount_in`, before any transfer fee), the same as `amount_sent`. With a transfer-fee token less arrives, so measure your vault (`credited_input`) and price what actually arrived.

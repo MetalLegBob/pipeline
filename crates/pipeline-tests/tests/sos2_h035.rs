@@ -43,6 +43,16 @@ fn update(env: &mut Env, args: client::UpdateConfigArgs) -> TxResult {
     env.send(&[ix], &[])
 }
 
+/// The admin proposes `new_admin`, who accepts.
+fn hand_over(env: &mut Env, new_admin: &Keypair) {
+    let admin = env.admin.pubkey();
+    let propose = client::propose_admin(&admin, &admin, &new_admin.pubkey());
+    env.send(&[propose], &[]).expect("propose_admin");
+    env.send(&[client::accept_admin(&new_admin.pubkey())], &[new_admin])
+        .expect("accept_admin");
+    assert_eq!(config(env).admin, new_admin.pubkey());
+}
+
 /// A CP market, a funded trader and a swap instruction on it.
 fn trade(env: &mut Env) -> (CpMarket, Keypair, pipeline_client::Instruction) {
     let market = setup_cp_market(env, TOKEN, TOKEN, 1_000_000_000, 2_000_000_000, 30);
@@ -137,7 +147,6 @@ fn h035_only_update_config_writes_config() {
     let ix = client::update_config(
         &attacker.pubkey(),
         &client::UpdateConfigArgs {
-            admin: Some(attacker.pubkey()),
             treasury_owner: Some(attacker.pubkey()),
             listing_fee_lamports: Some(0),
             listing_fee_recipient: Some(attacker.pubkey()),
@@ -160,7 +169,6 @@ fn h035_only_update_config_writes_config() {
             listing_fee_lamports: Some(0),
             listing_fee_recipient: Some(Pubkey::new_unique()),
             treasury_owner: Some(Pubkey::new_unique()),
-            ..Default::default()
         },
     )
     .expect("admin update_config");
@@ -264,26 +272,17 @@ fn h035_treasury_owner_redirects_accrued_fees_and_cannot_jam_sweeps() {
     assert!(env.token_balance(&dead) > 0);
 }
 
-/// `admin`: one-step handover to any key, including `Pubkey::default()`. After a handover
-/// to a dead key nobody can call `update_config` again, so the config (including any
-/// H027 recipient) is permanent, but nothing else is affected. The old admin loses power
-/// at once.
+/// `admin`: a live key takes over by accepting, and the old admin loses power at once. A
+/// dead key can be proposed but never takes over, so the config can't be locked by mistake
+/// (before, one `update_config` handed it over for good).
 #[test]
-fn h035_admin_handover_to_dead_key_freezes_config_only() {
+fn h035_admin_handover_needs_the_new_admins_signature() {
     let mut env = Env::new();
     let (market, trader, swap) = trade(&mut env);
     freeze(&mut env);
 
-    // Hand to a live key: the new key works, the old one is locked out.
     let new_admin = env.funded_keypair();
-    update(
-        &mut env,
-        client::UpdateConfigArgs {
-            admin: Some(new_admin.pubkey()),
-            ..Default::default()
-        },
-    )
-    .expect("handover");
+    hand_over(&mut env, &new_admin);
     assert_fails_with(
         update(&mut env, client::UpdateConfigArgs::default()),
         "NotAdmin",
@@ -297,28 +296,20 @@ fn h035_admin_handover_to_dead_key_freezes_config_only() {
     );
     env.send(&[ix], &[&new_admin]).expect("new admin works");
 
-    // Hand to the dead key.
-    let ix = client::update_config(
-        &new_admin.pubkey(),
-        &client::UpdateConfigArgs {
-            admin: Some(Pubkey::default()),
-            ..Default::default()
-        },
-    );
-    env.send(&[ix], &[&new_admin])
-        .expect("handover to Pubkey::default()");
-    assert_eq!(config(&env).admin, Pubkey::default());
-    let before = config_bytes(&env);
-    let ix = client::update_config(&new_admin.pubkey(), &client::UpdateConfigArgs::default());
-    assert_fails_with(env.send(&[ix], &[&new_admin]), "NotAdmin");
-    assert_eq!(config_bytes(&env), before);
+    // Propose the dead key: the admin stays, and still works.
+    let key = new_admin.pubkey();
+    let ix = client::propose_admin(&key, &key, &Pubkey::default());
+    env.send(&[ix], &[&new_admin]).expect("propose");
+    assert_eq!(config(&env).admin, key);
+    let ix = client::update_config(&key, &client::UpdateConfigArgs::default());
+    env.send(&[ix], &[&new_admin]).expect("still the admin");
 
     // Everything else keeps working: swap, sweep, market creation, registration (fee 0).
     env.send(&[swap], &[&trader])
-        .expect("swap with a dead admin");
+        .expect("swap after a handover");
     let owner = env.treasury_owner;
     env.create_ata(&owner, &market.mint_a, &TOKEN);
-    sweep(&mut env, &market, &owner).expect("sweep with a dead admin");
+    sweep(&mut env, &market, &owner).expect("sweep after a handover");
     let _ = setup_cp_market(&mut env, TOKEN, TOKEN, 1_000_000, 1_000_000, 30);
     let program = Pubkey::new_unique();
     let reg_owner = env.funded_keypair();
@@ -435,19 +426,18 @@ fn h035_hostile_config_does_not_touch_swaps_markets_or_sweeps() {
         .expect("setup: registered strategy");
     freeze(&mut env);
 
+    let hostile = Pubkey::new_unique();
     update(
         &mut env,
         client::UpdateConfigArgs {
-            admin: Some(Pubkey::default()),
             listing_fee_lamports: Some(10_000_000_000),
-            listing_fee_recipient: Some(Pubkey::default()),
+            listing_fee_recipient: Some(hostile),
             ..Default::default()
         },
     )
     .expect("setup: hostile config written after the freeze");
     let cfg = config(&env);
-    assert_eq!(cfg.admin, Pubkey::default());
-    assert_eq!(cfg.listing_fee_recipient, Pubkey::default());
+    assert_eq!(cfg.listing_fee_recipient, hostile);
     assert_eq!(cfg.reserved, 0);
 
     env.send(&[swap], &[&trader])
@@ -466,19 +456,28 @@ fn h035_hostile_config_does_not_touch_swaps_markets_or_sweeps() {
     env.send(&[metadata], &[&reg_owner])
         .expect("H035: update_metadata blocked by hostile config");
 
-    // Registration is the one thing that fails (fee at the 10 SOL cap / dead recipient: H027).
+    // Registration is the one thing it touches: it costs the 10 SOL cap, and a registrar who
+    // agreed to less is refused rather than overcharged.
     let program = Pubkey::new_unique();
     let owner2 = env.funded_keypair();
     env.deploy_strategy(&program, "test_strategy_cp", &owner2.pubkey());
-    let register = client::register_strategy(
-        &owner2.pubkey(),
-        &owner2.pubkey(),
-        &program,
-        &Pubkey::default(),
-        "https://example.com/a.json",
-        u64::MAX,
+    let register = |max| {
+        client::register_strategy(
+            &owner2.pubkey(),
+            &owner2.pubkey(),
+            &program,
+            &hostile,
+            "https://example.com/a.json",
+            max,
+        )
+    };
+    assert_fails_with(
+        env.send(&[register(LISTING_FEE)], &[&owner2]),
+        "ListingFeeAboveMaximum",
     );
-    assert!(env.send(&[register], &[&owner2]).is_err());
+    env.send(&[register(10_000_000_000)], &[&owner2])
+        .expect("registration at the cap");
+    assert_eq!(env.lamports(&hostile), 10_000_000_000);
 }
 
 /// Fields written only by `initialize_config`: `bump` and the initial `admin`. A second

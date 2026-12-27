@@ -56,18 +56,22 @@ def spend_of(amount, bps):
 
 
 def prove(name, claim, *assumptions):
-    solver = Solver()
-    solver.set("timeout", 600_000)
-    solver.add(*assumptions)
-    solver.add(Not(claim))
-    result = solver.check()
-    if result == unsat:
-        print(f"PROVEN  {name}")
-        return True
-    if result == sat:
-        print(f"FAILED  {name}: counterexample {solver.model()}")
-    else:
-        print(f"UNKNOWN {name} ({solver.reason_unknown()})")
+    # How long Z3 takes on these depends on luck: a search that is stuck after a minute
+    # often finishes in seconds from another seed. The answer never depends on the seed.
+    for seed in range(8):
+        solver = Solver()
+        solver.set("timeout", 60_000)
+        solver.set("random_seed", seed)
+        solver.add(*assumptions)
+        solver.add(Not(claim))
+        result = solver.check()
+        if result == unsat:
+            print(f"PROVEN  {name}")
+            return True
+        if result == sat:
+            print(f"FAILED  {name}: counterexample {solver.model()}")
+            return False
+    print(f"UNKNOWN {name} ({solver.reason_unknown()})")
     return False
 
 

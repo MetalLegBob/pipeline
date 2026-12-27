@@ -63,8 +63,10 @@ pub fn create_associated_token_account_idempotent<'info>(
     Ok(())
 }
 
-/// Base token account layout: mint (0..32), owner (32..64), amount (64..72).
+/// Base token account layout: mint (0..32), owner (32..64), amount (64..72), then at 109
+/// the option tag of the native reserve, which only wrapped-SOL accounts have.
 const ACCOUNT_LEN: usize = 165;
+const NATIVE_TAG_OFFSET: usize = 109;
 /// SPL multisig accounts are 355 bytes. Token-2022 never sizes a token account to this
 /// length, so an account of it is a multisig, whatever its byte 165 says.
 const MULTISIG_LEN: usize = 355;
@@ -102,6 +104,40 @@ pub fn checked_balance(
         PipelineError::BadTokenAccount
     );
     Ok(u64::from_le_bytes(data[64..72].try_into().unwrap()))
+}
+
+/// What a trader's output account holds, read before and after the strategy runs.
+#[derive(Clone, Copy)]
+pub struct OutputAccount {
+    pub amount: u64,
+    /// The account's lamports, if it holds wrapped SOL.
+    native_lamports: Option<u64>,
+}
+
+impl OutputAccount {
+    /// Reads `account`, after the same checks as [`checked_balance`].
+    pub fn read(account: &AccountInfo, mint: &Pubkey, token_program: &Pubkey) -> Result<Self> {
+        let amount = checked_balance(account, mint, token_program)?;
+        let data = account.try_borrow_data()?;
+        let is_native = data[NATIVE_TAG_OFFSET] == 1;
+        Ok(Self {
+            amount,
+            native_lamports: is_native.then(|| account.lamports()),
+        })
+    }
+
+    /// What arrived in the account since `before`. Refuses an account that holds less.
+    ///
+    /// Wrapped SOL counts only as far as the account's lamports grew too: anyone can call
+    /// `SyncNative`, which turns lamports the trader already had there into tokens.
+    pub fn received_since(&self, before: &Self) -> Result<u64> {
+        require!(self.amount >= before.amount, PipelineError::OutputDecreased);
+        let received = self.amount - before.amount;
+        Ok(match (before.native_lamports, self.native_lamports) {
+            (Some(before), Some(after)) => received.min(after.saturating_sub(before)),
+            _ => received,
+        })
+    }
 }
 
 /// Balance of a token account whose address the caller has already pinned (the router

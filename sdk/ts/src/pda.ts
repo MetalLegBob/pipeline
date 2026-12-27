@@ -25,6 +25,11 @@ export function configPda(): Promise<Address> {
     return find(PIPELINE_PROGRAM_ADDRESS, [SEEDS.config]);
 }
 
+/** Where a proposed admin waits (see `proposeAdmin`). */
+export function pendingAdminPda(): Promise<Address> {
+    return find(PIPELINE_PROGRAM_ADDRESS, [SEEDS.pendingAdmin]);
+}
+
 export function strategyPda(strategyProgram: Address): Promise<Address> {
     return find(PIPELINE_PROGRAM_ADDRESS, [SEEDS.strategy, bytes(strategyProgram)]);
 }

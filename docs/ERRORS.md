@@ -26,7 +26,7 @@ The numbers are stable: new errors are only ever added at the end.
 
 | Code | Hex | Name | Message | When |
 |---|---|---|---|---|
-| 6000 | 0x1770 | `NotAdmin` | Signer is not the admin | `initialize_config`: the signer isn't the router's upgrade authority. `update_config`: the signer isn't the config's admin. |
+| 6000 | 0x1770 | `NotAdmin` | Signer is not the admin | `initialize_config`: the signer isn't the router's upgrade authority. `update_config`, `propose_admin`: the signer isn't the config's admin. |
 | 6001 | 0x1771 | `ListingFeeTooHigh` | Listing fee exceeds the hard maximum | `initialize_config`, `update_config`: the listing fee is above the compiled cap of 10 SOL. |
 | 6002 | 0x1772 | `UnsupportedInterfaceVersion` | Unsupported strategy interface version | `register_strategy`: `interface_version` isn't the router's strategy interface version. |
 | 6003 | 0x1773 | `MetadataUriTooLong` | Metadata URI is too long | `register_strategy`, `update_metadata`: the metadata URI is longer than 200 bytes. |
@@ -59,6 +59,8 @@ The numbers are stable: new errors are only ever added at the end.
 | 6030 | 0x178e | `BadRoute` | Route accounts or hops are malformed or don't chain | `route`: no hops or more than 4, too few or too many remaining accounts for the hops, a hop's market isn't a router market at its address, its strategy program isn't executable, its fee authority is wrong, its market state isn't writable, or a hop doesn't spend the previous hop's output mint from the previous hop's output account. |
 | 6031 | 0x178f | `BadLookupTable` | Not a frozen, active lookup table holding the market's accounts | `record_lookup_table`: the table isn't owned by the address lookup table program, isn't frozen and active, the mints passed aren't the market's mints in order, or the table is missing one of the accounts a swap on the market needs. |
 | 6032 | 0x1790 | `VaultIsFeeAccount` | A market vault can't be one of the market's fee accounts | `create_market`, `register_existing_market`: a vault the strategy declared is the market's own fee account for its mint (under either token program). |
+| 6033 | 0x1791 | `NotPendingAdmin` | Signer is not the proposed admin | `accept_admin`: the signer isn't the admin last proposed with `propose_admin`. |
+| 6034 | 0x1792 | `BadFeeRecipient` | The listing fee recipient must be a wallet: a system-owned account, not a program | `initialize_config`, `update_config`: the recipient isn't owned by the system program (a program, a program's account or a multisig's own account rather than its vault), or the account passed isn't the one named. |
 
 ## Anchor errors
 

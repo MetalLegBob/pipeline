@@ -12,6 +12,9 @@ test-ledger/
 *keypair*.json
 devnet-admin.json
 cp-strategy.json
+mainnet-deployer.json
+keeper.json
+*-buffer-*.json
 id.json
 PiPE*.json
 **/keys/

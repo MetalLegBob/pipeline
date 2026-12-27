@@ -56,6 +56,7 @@ const utf8 = new TextEncoder();
 /** PDA seeds used by the router. */
 export const SEEDS = {
     config: utf8.encode('config'),
+    pendingAdmin: utf8.encode('pending-admin'),
     strategy: utf8.encode('strategy'),
     /** `["market", strategy_program, market_state]`. Signs every call into the strategy. */
     market: utf8.encode('market'),
@@ -91,6 +92,8 @@ export const STRATEGY_DISCRIMINATORS = {
 export const ROUTER_INSTRUCTION_DISCRIMINATORS = {
     initializeConfig: new Uint8Array([208, 127, 21, 1, 194, 190, 196, 70]),
     updateConfig: new Uint8Array([29, 158, 252, 191, 10, 83, 219, 99]),
+    proposeAdmin: new Uint8Array([121, 214, 199, 212, 87, 39, 117, 234]),
+    acceptAdmin: new Uint8Array([112, 42, 45, 90, 116, 181, 13, 170]),
     registerStrategy: new Uint8Array([121, 12, 64, 75, 99, 15, 177, 143]),
     updateMetadata: new Uint8Array([170, 182, 43, 239, 97, 78, 225, 186]),
     createMarket: new Uint8Array([103, 226, 97, 235, 200, 188, 251, 254]),

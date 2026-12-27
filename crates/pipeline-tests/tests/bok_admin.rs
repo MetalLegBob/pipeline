@@ -204,7 +204,7 @@ fn bok_inv_adm_1_update_config_fee_bounds() {
 }
 
 /// INV-ADM-1: an `update_config` that bundles a bad fee with changes to every other
-/// field reverts completely: admin, recipient and treasury owner stay as they were
+/// field reverts completely: recipient and treasury owner stay as they were
 /// (the account bytes are identical).
 #[test]
 fn bok_inv_adm_1_rejected_update_changes_no_field() {
@@ -221,7 +221,6 @@ fn bok_inv_adm_1_rejected_update_changes_no_field() {
         let ix = client::update_config(
             &env.admin.pubkey(),
             &client::UpdateConfigArgs {
-                admin: Some(Pubkey::new_unique()),
                 listing_fee_lamports: Some(fee),
                 listing_fee_recipient: Some(Pubkey::new_unique()),
                 treasury_owner: Some(Pubkey::new_unique()),
@@ -233,15 +232,11 @@ fn bok_inv_adm_1_rejected_update_changes_no_field() {
     }
 
     // Control: the same bundle with a valid fee changes every field.
-    let (admin, recipient, treasury) = (
-        Pubkey::new_unique(),
-        Pubkey::new_unique(),
-        Pubkey::new_unique(),
-    );
+    let admin = env.admin.pubkey();
+    let (recipient, treasury) = (Pubkey::new_unique(), Pubkey::new_unique());
     let ix = client::update_config(
         &env.admin.pubkey(),
         &client::UpdateConfigArgs {
-            admin: Some(admin),
             listing_fee_lamports: Some(rent),
             listing_fee_recipient: Some(recipient),
             treasury_owner: Some(treasury),
@@ -573,10 +568,16 @@ const DEAD: usize = 3;
 enum Op {
     Update {
         signer: usize,
-        admin: Option<usize>,
         fee: Option<FeeChoice>,
         recipient: Option<u8>,
         treasury: Option<u8>,
+    },
+    Propose {
+        signer: usize,
+        new_admin: usize,
+    },
+    Accept {
+        signer: usize,
     },
     /// Freezes the router (drops its upgrade authority). Nothing about the config
     /// depends on it.
@@ -587,18 +588,19 @@ fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         6 => (
             0usize..3,
-            proptest::option::of(0usize..4),
             proptest::option::weighted(0.5, fee_choice()),
             proptest::option::of(any::<u8>()),
             proptest::option::of(any::<u8>()),
         )
-            .prop_map(|(signer, admin, fee, recipient, treasury)| Op::Update {
+            .prop_map(|(signer, fee, recipient, treasury)| Op::Update {
                 signer,
-                admin,
                 fee,
                 recipient,
                 treasury,
             }),
+        3 => (0usize..3, 0usize..4)
+            .prop_map(|(signer, new_admin)| Op::Propose { signer, new_admin }),
+        3 => (0usize..3).prop_map(|signer| Op::Accept { signer }),
         1 => Just(Op::Freeze),
     ]
 }
@@ -606,6 +608,7 @@ fn op() -> impl Strategy<Value = Op> {
 #[derive(Clone, Debug, PartialEq)]
 struct Model {
     admin: usize,
+    pending: Option<usize>,
     fee: u64,
     recipient: Pubkey,
     treasury: Pubkey,
@@ -619,8 +622,8 @@ fn key_from(byte: u8) -> Pubkey {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// INV-ADM-1: random sequences of updates (any signer, any bundle of fields) and
-    /// freezes. Each step's acceptance and error must match the router's rules, before
+    /// INV-ADM-1: random sequences of updates (any signer, any bundle of fields),
+    /// admin proposals and acceptances, and freezes. Each step's acceptance and error must match the router's rules, before
     /// and after the freeze alike; the stored config must match the model; and the fee is
     /// always 0 or in [rent_min(0), 1e12].
     #[test]
@@ -636,6 +639,7 @@ proptest! {
         let start = config(&env);
         let mut model = Model {
             admin: 0,
+            pending: None,
             fee: start.listing_fee_lamports,
             recipient: start.listing_fee_recipient,
             treasury: start.treasury_owner,
@@ -644,12 +648,11 @@ proptest! {
 
         for op in ops {
             match op.clone() {
-                Op::Update { signer, admin, fee, recipient, treasury } => {
+                Op::Update { signer, fee, recipient, treasury } => {
                     let fee_value = fee.as_ref().map(|f| f.value(rent));
                     let ix = client::update_config(
                         &pool_key(signer, &env),
                         &client::UpdateConfigArgs {
-                            admin: admin.map(|a| pool_key(a, &env)),
                             listing_fee_lamports: fee_value,
                             listing_fee_recipient: recipient.map(key_from),
                             treasury_owner: treasury.map(key_from),
@@ -663,6 +666,9 @@ proptest! {
                     };
                     let expected_error = if signer != model.admin {
                         Some("NotAdmin")
+                    } else if recipient == Some(0) {
+                        // The system program's address, which the runtime reserves.
+                        Some("ConstraintMut")
                     } else {
                         fee_value.and_then(|f| fee_error(f, rent))
                     };
@@ -672,9 +678,6 @@ proptest! {
                             let meta = result.map_err(|e| {
                                 TestCaseError::fail(format!("{op:?} should succeed: {:?}", e.err))
                             })?;
-                            if let Some(a) = admin {
-                                model.admin = a;
-                            }
                             if let Some(f) = fee_value {
                                 model.fee = f;
                             }
@@ -688,6 +691,43 @@ proptest! {
                         }
                     }
                 }
+                Op::Propose { signer, new_admin } => {
+                    let key = pool_key(signer, &env);
+                    // The env admin pays, so the pool keys need no SOL.
+                    let payer = env.admin.pubkey();
+                    let ix = client::propose_admin(&key, &payer, &pool_key(new_admin, &env));
+                    let result = if signer == 0 {
+                        env.send(&[ix], &[])
+                    } else {
+                        env.send(&[ix], &[&pool[signer - 1]])
+                    };
+                    if signer == model.admin {
+                        prop_assert!(result.is_ok(), "{:?}: {:?}", op, result.err());
+                        model.pending = Some(new_admin);
+                    } else {
+                        assert_fails_with(result, "NotAdmin");
+                    }
+                }
+                Op::Accept { signer } => {
+                    let ix = client::accept_admin(&pool_key(signer, &env));
+                    let result = if signer == 0 {
+                        env.send(&[ix], &[])
+                    } else {
+                        env.send(&[ix], &[&pool[signer - 1]])
+                    };
+                    match model.pending {
+                        Some(pending) if pending == signer => {
+                            let meta = result.map_err(|e| {
+                                TestCaseError::fail(format!("{op:?} should succeed: {:?}", e.err))
+                            })?;
+                            assert_event_matches_config(&meta, &config(&env));
+                            model.admin = signer;
+                            model.pending = None;
+                        }
+                        Some(_) => assert_fails_with(result, "NotPendingAdmin"),
+                        None => assert_fails_with(result, "AccountNotInitialized"),
+                    }
+                }
                 Op::Freeze => {
                     if !model.frozen {
                         let admin = env.admin.pubkey();
@@ -699,12 +739,9 @@ proptest! {
             }
 
             let stored = config(&env);
-            let model_admin = if model.admin == DEAD {
-                Pubkey::default()
-            } else {
-                pool_key(model.admin, &env)
-            };
-            prop_assert_eq!(stored.admin, model_admin);
+            // Nobody can sign for the dead key, so it can be proposed but never take over.
+            prop_assert_ne!(model.admin, DEAD);
+            prop_assert_eq!(stored.admin, pool_key(model.admin, &env));
             prop_assert_eq!(stored.reserved, 0);
             prop_assert_eq!(stored.listing_fee_lamports, model.fee);
             prop_assert_eq!(stored.listing_fee_recipient, model.recipient);

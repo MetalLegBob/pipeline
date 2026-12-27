@@ -91,9 +91,11 @@
       "SwapEvent": "40c6cde8260871e2"
     },
     "routerInstructions": {
+      "accept_admin": "702a2d5a74b50daa",
       "create_market": "67e261ebc8bcfbfe",
       "init_fee_account": "55a9b9d367996f02",
       "initialize_config": "d07f1501c2bec446",
+      "propose_admin": "79d6c7d4572775ea",
       "record_lookup_table": "f212e8f23f8f105a",
       "register_existing_market": "65a037a696967b36",
       "register_strategy": "790c404b630fb18f",
@@ -268,20 +270,18 @@
       }
     },
     {
-      "hex": "0001ffffffffffffffff00010303030303030303030303030303030303030303030303030303030303030303",
+      "hex": "01ffffffffffffffff00010303030303030303030303030303030303030303030303030303030303030303",
       "type": "UpdateConfigArgs",
       "value": {
-        "admin": null,
         "listingFeeLamports": "18446744073709551615",
         "listingFeeRecipient": null,
         "treasuryOwner": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8"
       }
     },
     {
-      "hex": "00000000",
+      "hex": "000000",
       "type": "UpdateConfigArgs",
       "value": {
-        "admin": null,
         "listingFeeLamports": null,
         "listingFeeRecipient": null,
         "treasuryOwner": null
@@ -3164,6 +3164,11 @@
           "isWritable": false
         },
         {
+          "address": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
           "address": "11111111111111111111111111111111",
           "isSigner": false,
           "isWritable": false
@@ -3204,6 +3209,11 @@
           "isWritable": true
         },
         {
+          "address": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
           "address": "8Zp1XYra8KUSDj3CpS4FbnAPewCncTPPWtz9Aq4b7L2N",
           "isSigner": false,
           "isWritable": false
@@ -3214,11 +3224,10 @@
           "isWritable": false
         }
       ],
-      "data": "1d9efcbf0a53db630104040404040404040404040404040404040404040404040404040404040404040001050505050505050505050505050505050505050505050505050505050505050500",
+      "data": "1d9efcbf0a53db630001050505050505050505050505050505050505050505050505050505050505050500",
       "inputs": {
         "admin": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
         "args": {
-          "admin": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq",
           "listingFeeLamports": null,
           "listingFeeRecipient": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY",
           "treasuryOwner": null
@@ -3240,6 +3249,11 @@
           "isWritable": true
         },
         {
+          "address": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
           "address": "8Zp1XYra8KUSDj3CpS4FbnAPewCncTPPWtz9Aq4b7L2N",
           "isSigner": false,
           "isWritable": false
@@ -3250,17 +3264,88 @@
           "isWritable": false
         }
       ],
-      "data": "1d9efcbf0a53db6300000000",
+      "data": "1d9efcbf0a53db63000000",
       "inputs": {
         "admin": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
         "args": {
-          "admin": null,
           "listingFeeLamports": null,
           "listingFeeRecipient": null,
           "treasuryOwner": null
         }
       },
       "name": "updateConfig",
+      "programAddress": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34"
+    },
+    {
+      "accounts": [
+        {
+          "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+          "isSigner": true,
+          "isWritable": false
+        },
+        {
+          "address": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR",
+          "isSigner": true,
+          "isWritable": true
+        },
+        {
+          "address": "BmdeX3kWjQavcjggCd1YDws67szz7iqcJRa1KebtRQZ8",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "address": "FLZxAbosANhLheNGkvnU9KFa6gDpj5qTSxEJqUj4G4Ak",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "isSigner": false,
+          "isWritable": false
+        }
+      ],
+      "data": "79d6c7d4572775ea0404040404040404040404040404040404040404040404040404040404040404",
+      "inputs": {
+        "admin": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "newAdmin": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq",
+        "payer": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR"
+      },
+      "name": "proposeAdmin",
+      "programAddress": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34"
+    },
+    {
+      "accounts": [
+        {
+          "address": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq",
+          "isSigner": true,
+          "isWritable": true
+        },
+        {
+          "address": "BmdeX3kWjQavcjggCd1YDws67szz7iqcJRa1KebtRQZ8",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "address": "FLZxAbosANhLheNGkvnU9KFa6gDpj5qTSxEJqUj4G4Ak",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "address": "8Zp1XYra8KUSDj3CpS4FbnAPewCncTPPWtz9Aq4b7L2N",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "address": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34",
+          "isSigner": false,
+          "isWritable": false
+        }
+      ],
+      "data": "702a2d5a74b50daa",
+      "inputs": {
+        "newAdmin": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq"
+      },
+      "name": "acceptAdmin",
       "programAddress": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34"
     },
     {

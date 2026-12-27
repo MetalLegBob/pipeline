@@ -146,8 +146,11 @@ fn bundled_token_2022_is_v11_0_0_and_demotes_the_hooks_signers() {
         .get_account(&data_address)
         .expect("programdata")
         .data;
-    assert_eq!(source_release(&elf).as_deref(), Some("program@v11.0.0"));
-    hook_cannot_use_the_owners_signature(&mut env, "bundled program@v11.0.0");
+    let release = source_release(&elf).unwrap_or_default();
+    if common::cluster_token_programs().is_none() {
+        assert_eq!(release, "program@v11.0.0");
+    }
+    hook_cannot_use_the_owners_signature(&mut env, &release);
 }
 
 #[test]

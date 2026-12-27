@@ -381,7 +381,7 @@ fn default_tests_run_p_token_and_the_install_helper_swaps_in_spl_token_3_5() {
         println!("{spl:?}: transfer_checked consumed {used} CU");
         cu.push(used);
         assert_eq!(env.token_balance(&to), 10);
-        if spl == Spl::PToken {
+        if spl == Spl::PToken && common::cluster_token_programs().is_none() {
             // The Token-2022 and p-token program-data accounts hold the bundled ELFs.
             for (program, file) in [
                 (TOKEN, "pinocchio_token_program.so"),

@@ -4,16 +4,24 @@
 
 import {
     AccountRole,
+    getAddressDecoder,
     getAddressEncoder,
+    getI64Decoder,
     getI64Encoder,
     getProgramDerivedAddress,
+    getU16Decoder,
     getU16Encoder,
+    getU32Decoder,
     getU32Encoder,
+    getU64Decoder,
     getU64Encoder,
+    getU8Decoder,
     getU8Encoder,
     isAddress,
+    transformDecoder,
     type AccountMeta,
     type Address,
+    type Decoder,
     type GetAccountInfoApi,
     type ReadonlyUint8Array,
     type Rpc,
@@ -511,6 +519,43 @@ export function buildSeedData(seed: MetadataSeed, args: Record<string, ArgValue>
     const specs = seed.args ?? [];
     const encoded = encodeArgs(specs, args);
     return concat(specs.map((spec) => own(encoded, spec.name)!));
+}
+
+const ARG_DECODERS: Record<ArgType, () => Decoder<ArgValue>> = {
+    u8: getU8Decoder,
+    u16: getU16Decoder,
+    u32: getU32Decoder,
+    u64: getU64Decoder,
+    i64: getI64Decoder,
+    bool: () =>
+        transformDecoder(getU8Decoder(), (byte) => (byte > 1 ? fail(`${byte} is not a Borsh boolean`) : byte === 1)),
+    pubkey: getAddressDecoder,
+    bytes: getBorshBytesCodec,
+    string: getBorshStringCodec,
+};
+
+/**
+ * The arguments {@link buildSeedData} encoded, by name: how a keeper gets
+ * {@link resolveSeedAccounts}'s `args` from the seed data a launchpad recorded. Throws if
+ * the bytes aren't exactly the described arguments, for example because the strategy's
+ * description changed after the launch.
+ */
+export function decodeSeedData(seed: MetadataSeed, data: ReadonlyUint8Array): Record<string, ArgValue> {
+    const values: Record<string, ArgValue> = {};
+    let offset = 0;
+    for (const spec of seed.args ?? []) {
+        try {
+            const [value, end] = ARG_DECODERS[spec.type]().read(data, offset);
+            setOwn(values, spec.name, value);
+            offset = end;
+        } catch {
+            fail(`the seed data has no valid ${spec.type} for argument "${spec.name}"`);
+        }
+    }
+    if (offset !== data.length) {
+        fail(`the seed data has ${data.length - offset} bytes after its last argument`);
+    }
+    return values;
 }
 
 /** What a seeder needs from a strategy's `seed` description. */

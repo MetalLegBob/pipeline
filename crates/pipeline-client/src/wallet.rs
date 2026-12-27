@@ -67,6 +67,14 @@ pub fn set_compute_unit_limit(units: u32) -> Instruction {
     Instruction::new_with_bytes(COMPUTE_BUDGET_PROGRAM_ID, &data, vec![])
 }
 
+/// Compute Budget `SetComputeUnitPrice`: the priority fee, in micro-lamports per unit of the
+/// transaction's compute limit.
+pub fn set_compute_unit_price(micro_lamports: u64) -> Instruction {
+    let mut data = vec![3];
+    data.extend_from_slice(&micro_lamports.to_le_bytes());
+    Instruction::new_with_bytes(COMPUTE_BUDGET_PROGRAM_ID, &data, vec![])
+}
+
 /// SPL Token `CloseAccount`. For wrapped SOL this returns the whole balance as SOL.
 pub fn close_token_account(
     account: &Pubkey,

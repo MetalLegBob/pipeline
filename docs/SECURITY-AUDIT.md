@@ -37,6 +37,19 @@ together with other code:
 
 Both fixes are live on devnet since 2026-12-19 (tag `v0.6.0`).
 
+**Stronghold of Security (2026-12-27, before mainnet).** No critical, high or medium findings in
+the router, and nothing that lets anyone take a trader's funds, Pipeline's fees or another
+strategy's liquidity. One low finding was fixed; the fix is not deployed yet:
+
+- **A hostile strategy could pay a trader with the trader's own SOL.** If the trader's wrapped-SOL
+  account held lamports not yet counted as tokens, a strategy could sync the account and have
+  them measured as output. For wrapped SOL the router now counts the smaller of the increases
+  in tokens and in lamports.
+
+It also confirmed four limits, listed in [`ROUTER.md`](ROUTER.md#known-limitations) and the
+strategy guide. The largest: a token whose transfer hook works together with the trader can
+avoid the fees taken in the output.
+
 **Paying an integrator in the output mint (2026-12-23, an internal review of that change).**
 Reviewed before it was deployed; no outside audit has covered it. One high finding, fixed
 before any deployment (it was in tag `v0.7.0`, which never ran on devnet). The fixed router is live

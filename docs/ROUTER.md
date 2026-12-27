@@ -10,6 +10,7 @@ hold their own liquidity; the router never custodies it.
 | Account | Seeds | Contents |
 |---|---|---|
 | `Config` | `["config"]` | `admin`, a reserved byte (always 0), `listing_fee_lamports` (at most `MAX_LISTING_FEE_LAMPORTS`), `listing_fee_recipient`, `treasury_owner` (owner of the treasury token accounts that receive swept fees) |
+| `PendingAdmin` | `["pending-admin"]` | The proposed next `admin`, during a handover. Withdrawing a proposal (by proposing the current admin) leaves the account open, naming the current admin; it grants nothing |
 | `Strategy` | `["strategy", program_id]` | `program_id`, `metadata_uri` (up to 200 bytes), `interface_version`, `registered_at`, `market_count` |
 | `Market` | `["market", program_id, market_state]` | `strategy_program`, `market_state` (an account the strategy owns), `mints` (2–4), `vaults` (where input in each mint goes), `supports_exact_out`, `created_by`, `created_at`, `fee_mint_index` (the mint Pipeline takes its fee in, or none). The market PDA also **signs the router's calls that set up or trade the market** (`pipeline_init_market`, `pipeline_swap`; the read-only `pipeline_market_info` isn't signed), so a strategy can check a call came from Pipeline for that exact market |
 | `fee_authority` | `["fees", market]` | No data. Owns the market's fee accounts. **Never signs during a swap or market setup** (a trader may list it, unsigned, among the strategy's accounts; it signs only sweeps to the treasury), so nothing a strategy receives can move fees |
@@ -82,7 +83,9 @@ that accept graduations implement both. See
 | Instruction | Who | Effect |
 |---|---|---|
 | `initialize_config` | The router's upgrade authority, once | Creates `Config` and emits `ConfigChanged` |
-| `update_config` | `admin` | Admin, listing fee (0, or between the rent-exempt minimum and the cap), fee recipient, treasury owner |
+| `update_config` | `admin` | Listing fee (0, or between the rent-exempt minimum and the cap), fee recipient (a writable, system-owned account), treasury owner |
+| `propose_admin(new_admin)` | `admin` | Names the next admin, who isn't one until they accept. Proposing the current admin withdraws it |
+| `accept_admin` | The proposed admin | Becomes `admin` |
 | `register_strategy(metadata_uri, interface_version, max_listing_fee_lamports)` | The strategy program's upgrade authority, or the program itself signing with its PDA `["pipeline-register"]` | Pays the listing fee (failing if above the caller's maximum) and creates `Strategy` |
 | `update_metadata(uri)` | The same | Updates `metadata_uri` |
 | `create_market(init_data, max_creator_lamports)` | Anyone | Funds the `setup_payer` with up to `max_creator_lamports`, calls `pipeline_init_market` with it as payer (the creator's own signature is never passed on), checks the payer is still a plain system account, refunds what's left, then calls `pipeline_market_info` and records the `Market` |
@@ -113,7 +116,9 @@ registration. `swap`, `create_market` and `register_existing_market` don't read 
      account to make the spend look smaller; the vault belongs to the market. With a
      transfer-fee token the vault keeps less than the trader spent, and the trader's spend
      counts.
-   - `received` = the trader's output balance after minus before.
+   - `received` = the trader's output balance after minus before. For wrapped SOL it is the
+     smaller of the increases in tokens and in lamports, so SOL that was already in the
+     account can't be counted as output by syncing it during the swap.
    - Require that the trader's output balance didn't fall (even through a permanent
      delegate), that `received`, less any fees taken in the output, is at least
      `min_amount_out`, `trader_spent ≤ amount_in`, and
@@ -141,8 +146,9 @@ The most a swap can cost is known before signing:
 `amount_in + ceil(amount_in × 25 / 10,000) + ceil(amount_in × integrator bps / 10,000)`
 (`fees::max_total_spend`; each fee rounds up on its own), leaving out a fee taken in the
 output. Multi-hop routes use `route`: each
-hop pays 0.25% and spends exactly what the previous hop left the trader, so a route never
-dips into intermediate tokens the trader already held.
+hop pays 0.25% and spends what the previous hop left the trader (all but at most one unit,
+when the hop's fee is on its input), so a route never dips into intermediate tokens the
+trader already held.
 
 ## Events
 
@@ -190,13 +196,27 @@ ones return what they know and are asked again, up to four rounds.
 - **Quote and swap can diverge** for strategies that don't share code between them. The
   trader's minimum output still protects them.
 - **Restrictive transfer hooks.** A token whose hook refuses transfers into the market's
-  fee account can be bought through Pipeline but not sold.
+  fee account can be bought through Pipeline but not sold, unless the market takes its fee
+  in the other mint (wrapped SOL, for example). If the token is itself the market's fee
+  mint, it can't be traded either way.
 - **`create_market` passes on fresh signers.** An account that signs and is empty, unfunded
   and system-owned keeps its signature, so a strategy can create it (the creator's own key
   never does). A wallet with no SOL looks the same, including one emptied earlier in the
   same transaction, and so does a program's PDA signing through a CPI. Sign
   `create_market` only with new keypairs, and don't pass a program's own PDAs as signers.
 - **Integrator fees have no cap.** The trader signs the rate; front-ends should show it.
+- **Fees in the output are charged on what the trader's account gained.** A token whose
+  transfer hook works together with the trader can move other tokens out of that account
+  during the swap, and so shrink fees taken in the output, down to nothing. No trader loses
+  by it. An integrator who needs a certain fee on such a token can take it in the input.
+- **Payments already owed to the trader can count as output.** If another program lets anyone
+  release tokens to the trader (a vesting payout, for example), code that runs during the
+  swap can trigger it. The router can't tell such a payment from the strategy's, so it can
+  meet the trader's minimum, and fees taken in the output are charged on it.
+- **Approvals given to a transfer hook are outside the router's limits.** If the trader has
+  approved a token's hook program to spend from their input account, the hook can use that
+  approval during a fee transfer or a later hop of a route, after the router has checked
+  what the swap spent.
 - **Loader-v4 programs** can't register; use the upgradeable loader (v3). Loader-v4 was
   abandoned in Agave 4.3 and will never be enabled.
 - **Audit.** Formally verified ([`VERIFICATION.md`](VERIFICATION.md)) and audited several

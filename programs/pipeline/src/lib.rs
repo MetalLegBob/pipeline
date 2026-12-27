@@ -26,8 +26,17 @@ mod token;
 
 declare_id!("PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34");
 
-/// Hard ceiling on the admin-adjustable listing fee: 10 SOL, ten times the 1 SOL mainnet
-/// listing fee.
+#[cfg(not(feature = "no-entrypoint"))]
+solana_security_txt::security_txt! {
+    name: "Pipeline router",
+    project_url: "https://github.com/MetalLegBob/pipeline",
+    contacts: "email:fraudsworthassociation@gmail.com,twitter:fffactoryhq",
+    policy: "Please report vulnerabilities privately to the contacts above before disclosing them.",
+    preferred_languages: "en",
+    source_code: "https://github.com/MetalLegBob/pipeline"
+}
+
+/// Hard ceiling on the admin-adjustable listing fee: 10 SOL.
 pub const MAX_LISTING_FEE_LAMPORTS: u64 = 10_000_000_000;
 pub const MAX_METADATA_URI_LEN: usize = 200;
 /// `Market::fee_mint_index` when the market has no fee mint: each trade pays in its input.
@@ -48,6 +57,10 @@ pub mod pipeline {
     /// so nobody can claim the config first after deployment.
     pub fn initialize_config(ctx: Context<InitializeConfig>, args: ConfigArgs) -> Result<()> {
         check_listing_fee(args.listing_fee_lamports)?;
+        check_listing_fee_recipient(
+            &ctx.accounts.listing_fee_recipient,
+            &args.listing_fee_recipient,
+        )?;
         let config = &mut ctx.accounts.config;
         config.admin = ctx.accounts.admin.key();
         config.reserved = 0;
@@ -64,22 +77,49 @@ pub mod pipeline {
         Ok(())
     }
 
-    /// Changes admin settings. Every field is optional.
+    /// Changes admin settings. Every field is optional. The admin itself changes through
+    /// `propose_admin` and `accept_admin`.
     pub fn update_config(ctx: Context<UpdateConfig>, args: UpdateConfigArgs) -> Result<()> {
         let config = &mut ctx.accounts.config;
-        if let Some(admin) = args.admin {
-            config.admin = admin;
-        }
         if let Some(fee) = args.listing_fee_lamports {
             check_listing_fee(fee)?;
             config.listing_fee_lamports = fee;
         }
         if let Some(recipient) = args.listing_fee_recipient {
+            let account = ctx
+                .accounts
+                .listing_fee_recipient
+                .as_ref()
+                .ok_or(PipelineError::BadFeeRecipient)?;
+            check_listing_fee_recipient(account, &recipient)?;
             config.listing_fee_recipient = recipient;
         }
         if let Some(owner) = args.treasury_owner {
             config.treasury_owner = owner;
         }
+        emit_cpi!(ConfigChanged {
+            admin: config.admin,
+            listing_fee_lamports: config.listing_fee_lamports,
+            listing_fee_recipient: config.listing_fee_recipient,
+            treasury_owner: config.treasury_owner,
+        });
+        Ok(())
+    }
+
+    /// Proposes a new admin, who takes over only by signing `accept_admin`, so a mistyped
+    /// or unusable key can't lock the config. Replaces any earlier proposal; proposing the
+    /// current admin withdraws it.
+    pub fn propose_admin(ctx: Context<ProposeAdmin>, new_admin: Pubkey) -> Result<()> {
+        ctx.accounts.pending_admin.admin = new_admin;
+        ctx.accounts.pending_admin.bump = ctx.bumps.pending_admin;
+        Ok(())
+    }
+
+    /// Makes the proposed admin the admin. The proposal is closed, so it can't be used
+    /// again, and its rent goes to the new admin.
+    pub fn accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
+        let config = &mut ctx.accounts.config;
+        config.admin = ctx.accounts.new_admin.key();
         emit_cpi!(ConfigChanged {
             admin: config.admin,
             listing_fee_lamports: config.listing_fee_lamports,
@@ -339,8 +379,8 @@ pub mod pipeline {
         Ok(())
     }
 
-    /// Creates a market's fee account for one of its mints. Swaps selling that mint
-    /// need it to exist. Anyone can pay for it; it is idempotent.
+    /// Creates a market's fee account for one of its mints. Swaps that take their fee in
+    /// that mint need it to exist. Anyone can pay for it; it is idempotent.
     pub fn init_fee_account(ctx: Context<InitFeeAccount>) -> Result<()> {
         let market = &ctx.accounts.market;
         mint_index(market, &ctx.accounts.mint.key())?;
@@ -894,7 +934,7 @@ fn execute_swap<'a, 'info>(
     let output_token_program = hop.output_token_program.key();
     let input_before = token::checked_balance(hop.trader_input, &input_mint, &input_token_program)?;
     let output_before =
-        token::checked_balance(hop.trader_output, &output_mint, &output_token_program)?;
+        token::OutputAccount::read(hop.trader_output, &output_mint, &output_token_program)?;
     let vault_before = token::checked_balance(hop.input_vault, &input_mint, &input_token_program)?;
     let input_decimals = token::decimals(hop.input_mint)?;
 
@@ -930,26 +970,22 @@ fn execute_swap<'a, 'info>(
     // Re-check the accounts after the call: the strategy can't have swapped them for
     // something else, but a closed or reassigned account must not be read as a token
     // account.
+    //
+    // A swap never lowers what the trader already held in the output mint. Without that
+    // check (in `received_since`), a strategy holding the output mint's permanent delegate
+    // could pay the trader and take more back, and with a zero minimum the swap would still
+    // pass.
+    let received =
+        token::OutputAccount::read(hop.trader_output, &output_mint, &output_token_program)?
+            .received_since(&output_before)?;
     let measured = psi::settlement::Measured {
         input_before,
         input_after: token::checked_balance(hop.trader_input, &input_mint, &input_token_program)?,
-        output_before,
-        output_after: token::checked_balance(
-            hop.trader_output,
-            &output_mint,
-            &output_token_program,
-        )?,
+        output_before: output_before.amount,
+        output_after: output_before.amount + received,
         vault_before,
         vault_after: token::checked_balance(hop.input_vault, &input_mint, &input_token_program)?,
     };
-    // A swap never lowers what the trader already held in the output mint. Without this,
-    // a strategy holding the output mint's permanent delegate could pay the trader and
-    // take more back, and with a zero minimum the swap would still pass (`received`
-    // floors at 0).
-    require!(
-        measured.output_after >= measured.output_before,
-        PipelineError::OutputDecreased
-    );
     // `net_sent` is the trader's net spend, or what the market's input vault kept if that
     // is more (other code, such as the output mint's transfer hook, could top up the
     // trader's input account during the call), at most `amount_in`. Pipeline's fee is
@@ -1179,6 +1215,19 @@ fn check_listing_fee(fee: u64) -> Result<()> {
     Ok(())
 }
 
+/// The listing-fee recipient must be the account passed and a plain wallet address: owned by
+/// the system program, or not created yet. That refuses programs, sysvars, token accounts
+/// and a multisig's own state account (as opposed to its vault), where fees would be stuck.
+/// The account is also `mut`, which refuses addresses the runtime reserves: either kind
+/// would block every registration.
+fn check_listing_fee_recipient(account: &AccountInfo, recipient: &Pubkey) -> Result<()> {
+    require!(
+        account.key == recipient && *account.owner == system_program::ID && !account.executable,
+        PipelineError::BadFeeRecipient
+    );
+    Ok(())
+}
+
 /// The router's error for each reason [`psi::settlement::settle`] refuses a swap.
 fn settle_error(error: psi::settlement::SettleError) -> Error {
     use psi::settlement::SettleError;
@@ -1402,6 +1451,14 @@ pub struct Config {
     pub bump: u8,
 }
 
+/// The admin proposed by `propose_admin`, waiting for their `accept_admin`.
+#[account]
+#[derive(InitSpace)]
+pub struct PendingAdmin {
+    pub admin: Pubkey,
+    pub bump: u8,
+}
+
 #[account]
 #[derive(InitSpace)]
 pub struct Strategy {
@@ -1443,7 +1500,6 @@ pub struct ConfigArgs {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Default)]
 pub struct UpdateConfigArgs {
-    pub admin: Option<Pubkey>,
     pub listing_fee_lamports: Option<u64>,
     pub listing_fee_recipient: Option<Pubkey>,
     pub treasury_owner: Option<Pubkey>,
@@ -1545,6 +1601,9 @@ pub struct InitializeConfig<'info> {
         constraint = program_data.upgrade_authority_address == Some(admin.key()) @ PipelineError::NotAdmin,
     )]
     pub program_data: Account<'info, ProgramData>,
+    /// CHECK: `args.listing_fee_recipient`; checked in `check_listing_fee_recipient`.
+    #[account(mut)]
+    pub listing_fee_recipient: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
 }
 
@@ -1554,6 +1613,47 @@ pub struct UpdateConfig<'info> {
     pub admin: Signer<'info>,
     #[account(mut, seeds = [seeds::CONFIG], bump = config.bump, has_one = admin @ PipelineError::NotAdmin)]
     pub config: Account<'info, Config>,
+    /// CHECK: needed only to change the recipient (otherwise the router's own address);
+    /// checked in `check_listing_fee_recipient`.
+    #[account(mut)]
+    pub listing_fee_recipient: Option<UncheckedAccount<'info>>,
+}
+
+#[derive(Accounts)]
+pub struct ProposeAdmin<'info> {
+    pub admin: Signer<'info>,
+    /// Pays the proposal's rent. May be the admin.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(seeds = [seeds::CONFIG], bump = config.bump, has_one = admin @ PipelineError::NotAdmin)]
+    pub config: Account<'info, Config>,
+    #[account(
+        init_if_needed,
+        payer = payer,
+        space = 8 + PendingAdmin::INIT_SPACE,
+        seeds = [seeds::PENDING_ADMIN],
+        bump,
+    )]
+    pub pending_admin: Account<'info, PendingAdmin>,
+    pub system_program: Program<'info, System>,
+}
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct AcceptAdmin<'info> {
+    /// The proposed admin.
+    #[account(mut)]
+    pub new_admin: Signer<'info>,
+    #[account(mut, seeds = [seeds::CONFIG], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(
+        mut,
+        close = new_admin,
+        seeds = [seeds::PENDING_ADMIN],
+        bump = pending_admin.bump,
+        constraint = pending_admin.admin == new_admin.key() @ PipelineError::NotPendingAdmin,
+    )]
+    pub pending_admin: Account<'info, PendingAdmin>,
 }
 
 #[event_cpi]
@@ -1906,4 +2006,8 @@ pub enum PipelineError {
     BadLookupTable,
     #[msg("A market vault can't be one of the market's fee accounts")]
     VaultIsFeeAccount,
+    #[msg("Signer is not the proposed admin")]
+    NotPendingAdmin,
+    #[msg("The listing fee recipient must be a wallet: a system-owned account, not a program")]
+    BadFeeRecipient,
 }

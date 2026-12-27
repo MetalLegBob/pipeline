@@ -1,11 +1,12 @@
-//! SOS audit 2, H027: after the router is frozen, the admin can block every
-//! `register_strategy` by pointing `listing_fee_recipient` at an account the runtime
-//! write-demotes (or that cannot take lamports), because the recipient is an
-//! unconditional `#[account(mut, address = config.listing_fee_recipient)]`.
+//! SOS audit 2, H027: the admin could block every `register_strategy` by pointing
+//! `listing_fee_recipient` at an account the runtime write-demotes, because the recipient
+//! is an unconditional `#[account(mut, address = config.listing_fee_recipient)]`.
 //!
-//! Status: accepted as admin trust. The admin can equally block registrations by raising
-//! the listing fee to the cap, and can undo either. These tests pin the behaviour: which
-//! recipients block, that the admin can reverse it, and that only the admin can set it.
+//! Status: fixed. The router stores only a recipient that is writable and
+//! owned by the system program, so a program, a sysvar, a program's PDA or a multisig's
+//! state account is refused, at initialisation and at every update.
+
+#![allow(clippy::result_large_err)]
 
 mod common;
 
@@ -39,6 +40,10 @@ fn register_ix(r: &Registration, payer: &Pubkey, recipient: &Pubkey) -> Instruct
 }
 
 fn set_config(env: &mut Env, fee: Option<u64>, recipient: Option<Pubkey>) {
+    try_set_config(env, fee, recipient).expect("admin update_config");
+}
+
+fn try_set_config(env: &mut Env, fee: Option<u64>, recipient: Option<Pubkey>) -> TxResult {
     let ix = client::update_config(
         &env.admin.pubkey(),
         &client::UpdateConfigArgs {
@@ -47,7 +52,7 @@ fn set_config(env: &mut Env, fee: Option<u64>, recipient: Option<Pubkey>) {
             ..Default::default()
         },
     );
-    env.send(&[ix], &[]).expect("admin update_config");
+    env.send(&[ix], &[])
 }
 
 fn freeze(env: &mut Env) {
@@ -93,83 +98,81 @@ fn candidates(env: &Env) -> Vec<(&'static str, Pubkey)> {
     ]
 }
 
-/// Records what every candidate recipient does at fee 0 and at the normal fee, after
-/// the router is frozen. Prints a matrix; asserts only that the setup works and that a
-/// normal recipient is accepted.
+/// Every address that would block registrations or strand the fees is refused, before and
+/// after the freeze and at any fee, and the config is left alone.
 #[test]
-fn h027_matrix_of_recipients_after_freeze() {
-    for (label, key) in candidates(&Env::new()) {
-        for fee in [0u64, LISTING_FEE] {
-            let mut env = Env::new();
+fn h027_unusable_recipients_are_refused() {
+    for frozen in [false, true] {
+        let mut env = Env::new();
+        if frozen {
             freeze(&mut env);
-            set_config(&mut env, Some(fee), Some(key));
-            let out = try_register(&mut env, &key);
-            match &out {
-                Ok(()) => println!("[{label}] fee {fee}: registered OK"),
-                Err(e) => println!("[{label}] fee {fee}: REFUSED {e}"),
+        }
+        let mut bad = candidates(&env);
+        // A Squads multisig's own account is like this one: owned by a program, with data.
+        let state = Pubkey::new_unique();
+        env.svm
+            .set_account(
+                state,
+                solana_account::Account {
+                    lamports: SOL,
+                    data: vec![0; 100],
+                    owner: Pubkey::new_unique(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        bad.push(("another program's state account", state));
+        let before = env.account_data(&pda::config());
+        for (label, key) in bad {
+            for fee in [None, Some(0), Some(LISTING_FEE)] {
+                let result = try_set_config(&mut env, fee, Some(key));
+                let failed = result.expect_err(label);
+                let logs = failed.meta.logs.join("\n");
+                assert!(
+                    logs.contains("BadFeeRecipient") || logs.contains("ConstraintMut"),
+                    "{label}: {logs}"
+                );
+                assert_eq!(env.account_data(&pda::config()), before, "{label}");
             }
         }
+        // Registration still works with the recipient the config had.
+        let recipient = env.listing_fee_recipient;
+        try_register(&mut env, &recipient).expect("registration");
     }
+}
 
-    // Control: an ordinary fresh key works at fee 0 and the normal fee.
+/// Wallets work: one that doesn't exist yet and one that holds SOL.
+#[test]
+fn h027_wallets_are_accepted() {
     for fee in [0u64, LISTING_FEE] {
         let mut env = Env::new();
         freeze(&mut env);
-        let fresh = Pubkey::new_unique();
-        set_config(&mut env, Some(fee), Some(fresh));
-        try_register(&mut env, &fresh).unwrap_or_else(|e| panic!("control at fee {fee}: {e}"));
-    }
-}
-
-/// Accepted admin trust: at fee 0 the admin can still block every registration by setting
-/// a recipient the runtime write-demotes (reserved program ids and sysvars), which fails
-/// Anchor's `mut` constraint. Executable but non-reserved accounts and PDAs do not block at
-/// fee 0. `update_config` accepts every candidate.
-#[test]
-fn h027_admin_can_block_zero_fee_registration_via_recipient_accepted() {
-    let expected_blocking = [
-        "System program / Pubkey::default()",
-        "Rent sysvar",
-        "Clock sysvar",
-        "ComputeBudget builtin",
-        "router program id",
-    ];
-    let mut blocked = Vec::new();
-    for (label, key) in candidates(&Env::new()) {
-        let mut env = Env::new();
-        freeze(&mut env);
-        set_config(&mut env, Some(0), Some(key));
-        if let Err(e) = try_register(&mut env, &key) {
-            assert!(
-                e.contains("Custom(2000)"),
-                "H027 {label}: expected Anchor ConstraintMut (2000), got {e}"
-            );
-            blocked.push(label);
+        let funded = env.funded_keypair().pubkey();
+        for recipient in [Pubkey::new_unique(), funded] {
+            set_config(&mut env, Some(fee), Some(recipient));
+            try_register(&mut env, &recipient).unwrap_or_else(|e| panic!("fee {fee}: {e}"));
         }
     }
-    assert_eq!(blocked, expected_blocking);
 }
 
-/// The block is reversible by the admin: `update_config` has no dependence on the
-/// recipient, so the admin can restore a good recipient (or the fee path) after the
-/// freeze. Safety test; passes if the router lets the admin recover.
+/// The recipient in the arguments must be the account passed, and passing none is an error,
+/// so the check can't be sidestepped.
 #[test]
-fn h027_block_is_admin_reversible() {
+fn h027_the_checked_account_is_the_stored_one() {
     let mut env = Env::new();
-    freeze(&mut env);
-    set_config(&mut env, Some(0), Some(Pubkey::default()));
-    let bad = Pubkey::default();
-    let blocked = try_register(&mut env, &bad);
-    println!("blocked state: {blocked:?}");
-
-    // Another party pointing at a different account cannot dodge it (address pinned).
-    let other = Pubkey::new_unique();
-    assert!(try_register(&mut env, &other).is_err(), "address pin");
-
-    // Setting fee 0 alone (already 0) does not help; a new recipient does.
-    let fresh = Pubkey::new_unique();
-    set_config(&mut env, None, Some(fresh));
-    try_register(&mut env, &fresh).expect("registration works again after admin fix");
+    let bad = pda::config();
+    let args = client::UpdateConfigArgs {
+        listing_fee_recipient: Some(bad),
+        ..Default::default()
+    };
+    let good = client::AccountMeta::new(Pubkey::new_unique(), false);
+    let none = client::AccountMeta::new_readonly(client::PROGRAM_ID, false);
+    for account in [good, none] {
+        let mut ix = client::update_config(&env.admin.pubkey(), &args);
+        assert_eq!(ix.accounts[2].pubkey, bad);
+        ix.accounts[2] = account;
+        assert_fails_with(env.send(&[ix], &[]), "BadFeeRecipient");
+    }
 }
 
 /// Anyone but the admin cannot do it (access control sanity).

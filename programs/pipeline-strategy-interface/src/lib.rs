@@ -41,10 +41,12 @@ pub const NATIVE_MINT: [u8; 32] = [
 /// PDA seeds used by the router.
 pub mod seeds {
     pub const CONFIG: &[u8] = b"config";
+    /// `["pending-admin"]`. The admin proposed to take over, until they accept.
+    pub const PENDING_ADMIN: &[u8] = b"pending-admin";
     pub const STRATEGY: &[u8] = b"strategy";
-    /// `["market", strategy_program, market_state]`. Signs every call into the strategy.
+    /// `["market", strategy_program, market_state]`. Signs market setup and every swap.
     pub const MARKET: &[u8] = b"market";
-    /// `["fees", market]`. Owns the market's fee accounts. Never passed to strategies.
+    /// `["fees", market]`. Owns the market's fee accounts. Never signs a call to a strategy.
     pub const FEE_AUTHORITY: &[u8] = b"fees";
     /// `["setup", market]`. A temporary payer funded with the creator's
     /// `max_creator_lamports` for the strategy's market setup; emptied afterwards.

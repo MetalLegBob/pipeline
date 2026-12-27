@@ -411,7 +411,6 @@ export function getConfigArgsCodec(): Codec<ConfigArgs> {
 
 /** Each field left `null` keeps its current value. */
 export type UpdateConfigArgs = {
-    admin: Address | null;
     listingFeeLamports: bigint | null;
     listingFeeRecipient: Address | null;
     treasuryOwner: Address | null;
@@ -419,7 +418,6 @@ export type UpdateConfigArgs = {
 
 export function getUpdateConfigArgsCodec(): Codec<UpdateConfigArgs> {
     return getStructCodec([
-        ['admin', getBorshOptionCodec(pubkey())],
         ['listingFeeLamports', getBorshOptionCodec(u64())],
         ['listingFeeRecipient', getBorshOptionCodec(pubkey())],
         ['treasuryOwner', getBorshOptionCodec(pubkey())],

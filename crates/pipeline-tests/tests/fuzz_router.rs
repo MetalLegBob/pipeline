@@ -968,6 +968,8 @@ enum Kind {
     },
     RegisterExisting,
     UpdateConfig,
+    ProposeAdmin,
+    AcceptAdmin,
     RegisterStrategy,
     UpdateMetadata,
     Raw,
@@ -991,6 +993,8 @@ impl Kind {
             Kind::CreateMarket { .. } => "create_market",
             Kind::RegisterExisting => "register_existing_market",
             Kind::UpdateConfig => "update_config",
+            Kind::ProposeAdmin => "propose_admin",
+            Kind::AcceptAdmin => "accept_admin",
             Kind::RegisterStrategy => "register_strategy",
             Kind::UpdateMetadata => "update_metadata",
             Kind::Raw => "raw",
@@ -2173,13 +2177,6 @@ impl World {
         };
         let rent0 = self.svm.minimum_balance_for_rent_exemption(0);
         let mut args = client::UpdateConfigArgs::default();
-        if tape.chance(15) {
-            args.admin = Some(match tape.u8() % 3 {
-                0 => self.admin.pubkey(),
-                1 => self.traders[0].pubkey(),
-                _ => self.pool_pick(tape),
-            });
-        }
         if tape.chance(30) {
             args.listing_fee_lamports = Some(match tape.u8() % 7 {
                 0 => 0,
@@ -2207,6 +2204,47 @@ impl World {
             kind: Kind::UpdateConfig,
             ix,
         }
+    }
+
+    /// The two halves of an admin handover, with right and wrong signers.
+    fn gen_admin_handover(&self, tape: &mut Tape) -> Step {
+        let admin = self.config().admin;
+        if tape.chance(50) {
+            let signer = if tape.chance(80) && self.keypair(&admin).is_some() {
+                admin
+            } else {
+                self.any_signer(tape)
+            };
+            let new_admin = match tape.u8() % 3 {
+                0 => self.admin.pubkey(),
+                1 => self.traders[0].pubkey(),
+                _ => self.pool_pick(tape),
+            };
+            let payer = self.any_signer(tape);
+            let mut ix = client::propose_admin(&signer, &payer, &new_admin);
+            self.mutate_accounts(tape, &mut ix);
+            return Step {
+                kind: Kind::ProposeAdmin,
+                ix,
+            };
+        }
+        let signer = match self.pending_admin() {
+            Some(pending) if tape.chance(80) && self.keypair(&pending).is_some() => pending,
+            _ => self.any_signer(tape),
+        };
+        let mut ix = client::accept_admin(&signer);
+        self.mutate_accounts(tape, &mut ix);
+        Step {
+            kind: Kind::AcceptAdmin,
+            ix,
+        }
+    }
+
+    fn pending_admin(&self) -> Option<Pubkey> {
+        let account = self.svm.get_account(&pda::pending_admin())?;
+        Some(Pubkey::new_from_array(
+            account.data.get(8..40)?.try_into().unwrap(),
+        ))
     }
 
     fn gen_register_strategy(&self, tape: &mut Tape) -> Step {
@@ -2257,9 +2295,11 @@ impl World {
     }
 
     fn gen_raw(&self, tape: &mut Tape) -> Step {
-        const NAMES: [&str; 12] = [
+        const NAMES: [&str; 14] = [
             "initialize_config",
             "update_config",
+            "propose_admin",
+            "accept_admin",
             "register_strategy",
             "update_metadata",
             "create_market",
@@ -2734,6 +2774,8 @@ struct Context<'a> {
     after: &'a Snapshot,
     market_rent: u64,
     epoch: u64,
+    /// The admin proposed when the transaction ran.
+    pending_admin: Option<Pubkey>,
     /// Top-level instructions before the steps (a compute-budget instruction).
     event_offset: usize,
     /// Known, accepted behaviours seen in this transaction.
@@ -3146,6 +3188,24 @@ fn check_success(
                 }
                 config_changed_by_ix = true;
             }
+            Kind::ProposeAdmin => {
+                if ix.accounts[0].pubkey != config_before.admin {
+                    return Err(format!(
+                        "propose_admin {i} succeeded for non-admin {}",
+                        ix.accounts[0].pubkey
+                    ));
+                }
+            }
+            Kind::AcceptAdmin => {
+                let signer = ix.accounts[0].pubkey;
+                if ctx.pending_admin != Some(signer) || config_after.admin != signer {
+                    return Err(format!(
+                        "accept_admin {i} by {signer}: proposed {:?}, admin now {}",
+                        ctx.pending_admin, config_after.admin
+                    ));
+                }
+                config_changed_by_ix = true;
+            }
             Kind::UpdateMetadata => metadata_updated = true,
             Kind::TraderTransfer { from, amount } => {
                 *allowance.entry(*from).or_default() += *amount as u128;
@@ -3297,7 +3357,8 @@ fn check_success(
         }
     }
 
-    // The config changes only through an instruction its admin signed, and the unused
+    // The config changes only through an instruction its admin signed (or, for a
+    // handover, the proposed admin), and the unused
     // byte where the pause flag used to be stays 0.
     if config_after.reserved != 0 {
         return Err(format!("config reserved byte is {}", config_after.reserved));
@@ -3308,12 +3369,23 @@ fn check_success(
                 "config changed without its instruction: {config_before:?} -> {config_after:?}"
             ));
         }
-        let by_admin = ctx.steps.iter().any(|s| {
-            s.ix.accounts
-                .first()
-                .is_some_and(|a| a.is_signer && a.pubkey == config_before.admin)
+        let signed_by = |key: &Pubkey| {
+            ctx.steps.iter().any(|s| {
+                s.ix.accounts
+                    .first()
+                    .is_some_and(|a| a.is_signer && a.pubkey == *key)
+            })
+        };
+        // The proposed admin's signature changes the admin to them, and nothing else.
+        let handover = ctx.pending_admin.is_some_and(|pending| {
+            signed_by(&pending)
+                && config_after
+                    == client::Config {
+                        admin: pending,
+                        ..config_before.clone()
+                    }
         });
-        if !by_admin {
+        if !handover && !signed_by(&config_before.admin) {
             return Err(format!(
                 "config changed without its admin: {config_before:?} -> {config_after:?}"
             ));
@@ -3326,7 +3398,11 @@ fn check_success(
         let new_lamports = new.as_ref().map_or(0, |a| a.lamports);
 
         // Router accounts.
-        if let Some(old) = old.as_ref().filter(|a| a.owner == client::PROGRAM_ID) {
+        // (An accepted proposal is closed; `AcceptAdmin` above covers it.)
+        if let Some(old) = old
+            .as_ref()
+            .filter(|a| a.owner == client::PROGRAM_ID && *key != pda::pending_admin())
+        {
             let new = new
                 .as_ref()
                 .ok_or(format!("router account {key} vanished"))?;
@@ -4134,7 +4210,8 @@ fn run_case(base: &World, tape_bytes: &[u8], stats: &mut Stats, trace: bool) -> 
             }
             75..=77 => world.gen_register_existing(&mut tape),
             78..=82 => world.gen_record_lookup_table(&mut tape),
-            83..=87 => world.gen_update_config(&mut tape),
+            83..=85 => world.gen_update_config(&mut tape),
+            86 | 87 => world.gen_admin_handover(&mut tape),
             88..=90 => world.gen_register_strategy(&mut tape),
             91 | 92 => world.gen_update_metadata(&mut tape),
             _ => world.gen_raw(&mut tape),
@@ -4224,6 +4301,7 @@ fn run_case(base: &World, tape_bytes: &[u8], stats: &mut Stats, trace: bool) -> 
         // The fee payer pays even for failed transactions.
         watch.remove(&world.payer.pubkey());
         let before = snapshot(&world.svm, &watch);
+        let pending_admin = world.pending_admin();
         world.svm.expire_blockhash();
         let mut ixs: Vec<Instruction> = vec![];
         if tape.chance(30) {
@@ -4317,6 +4395,7 @@ fn run_case(base: &World, tape_bytes: &[u8], stats: &mut Stats, trace: bool) -> 
             after: &after,
             market_rent,
             epoch,
+            pending_admin,
             event_offset,
             notes: Default::default(),
         };

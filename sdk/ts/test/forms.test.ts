@@ -25,6 +25,7 @@ import {
     resolveInit,
     resolveMetadataAccountList,
     resolveMetadataAccounts,
+    decodeSeedData,
     resolveSeedAccounts,
     STRATEGY_DISCRIMINATORS,
     SYSTEM_PROGRAM_ADDRESS,
@@ -537,5 +538,44 @@ describe('seed', () => {
             }),
         ).rejects.toThrow("needs the seeder's escrows");
         await expect(resolveAccountSource('seeder', { strategyProgram })).rejects.toThrow('needs a seeder');
+    });
+});
+
+describe('decodeSeedData', () => {
+    const seed = {
+        args: [
+            { name: 'fee', type: 'u16' },
+            { name: 'cap', type: 'u64' },
+            { name: 'offset', type: 'i64' },
+            { name: 'open', type: 'bool' },
+            { name: 'owner', type: 'pubkey' },
+            { name: 'note', type: 'string' },
+            { name: '__proto__', type: 'bytes' },
+        ],
+    } satisfies MetadataSeed;
+    const values = Object.fromEntries([
+        ['fee', 30],
+        ['cap', (1n << 64n) - 1n],
+        ['offset', -5n],
+        ['open', true],
+        ['owner', TOKEN_PROGRAM_ADDRESS],
+        ['note', 'héllo'],
+        ['__proto__', new Uint8Array([1, 2, 3])],
+    ]);
+
+    it('reverses buildSeedData', () => {
+        const decoded = decodeSeedData(seed, buildSeedData(seed, values));
+        expect(Object.entries(decoded)).toEqual(Object.entries(values));
+        expect(decodeSeedData({}, new Uint8Array())).toEqual({});
+    });
+
+    it('refuses bytes that are not exactly the arguments', () => {
+        const data = buildSeedData(seed, values);
+        expect(() => decodeSeedData(seed, data.subarray(0, -1))).toThrow(/"__proto__"/);
+        expect(() => decodeSeedData(seed, new Uint8Array([...data, 0]))).toThrow(/1 bytes after/);
+        const badBool = Uint8Array.from(data);
+        badBool[18] = 2;
+        expect(() => decodeSeedData(seed, badBool)).toThrow(/"open"/);
+        expect(() => decodeSeedData({}, new Uint8Array(1))).toThrow(/1 bytes after/);
     });
 });

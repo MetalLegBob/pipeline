@@ -84,6 +84,8 @@ fn h029_no_router_instruction_discriminator_collides_with_the_event_tag() {
     let names = [
         "initialize_config",
         "update_config",
+        "propose_admin",
+        "accept_admin",
         "register_strategy",
         "update_metadata",
         "create_market",
@@ -117,7 +119,6 @@ fn h029_outer_event_instruction_without_authority_signature_is_refused() {
     let ok = client::update_config(
         &env.admin.pubkey(),
         &client::UpdateConfigArgs {
-            admin: None,
             listing_fee_lamports: None,
             listing_fee_recipient: None,
             treasury_owner: None,

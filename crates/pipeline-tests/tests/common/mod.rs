@@ -44,11 +44,33 @@ pub struct Env {
     pub treasury_owner: Pubkey,
 }
 
+/// The directory in `PIPELINE_TOKEN_PROGRAMS_DIR`, if set.
+pub fn cluster_token_programs() -> Option<String> {
+    std::env::var("PIPELINE_TOKEN_PROGRAMS_DIR").ok()
+}
+
+/// Replaces LiteSVM's token programs with those in `PIPELINE_TOKEN_PROGRAMS_DIR`, if set:
+/// `token.so` and `token_2022.so`, dumped from a cluster with `solana program dump`. LiteSVM
+/// bundles older releases than mainnet runs, so this checks every test against the real ones.
+pub fn use_cluster_token_programs(svm: &mut LiteSVM) {
+    let Some(dir) = cluster_token_programs() else {
+        return;
+    };
+    for (program, file) in [
+        (client::TOKEN_PROGRAM_ID, "token.so"),
+        (client::TOKEN_2022_PROGRAM_ID, "token_2022.so"),
+    ] {
+        svm.add_program_from_file(program, PathBuf::from(&dir).join(file))
+            .unwrap_or_else(|e| panic!("{dir}/{file}: {e:?}"));
+    }
+}
+
 impl Env {
     /// A fresh SVM with the router deployed (upgrade authority = `admin`) and its
     /// config initialised.
     pub fn new() -> Self {
         let mut svm = LiteSVM::new();
+        use_cluster_token_programs(&mut svm);
         let admin = Keypair::new();
         svm.airdrop(&admin.pubkey(), 1_000 * SOL).unwrap();
         svm.add_program_from_file(client::PROGRAM_ID, sbf_dir().join("pipeline.so"))

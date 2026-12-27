@@ -23,6 +23,8 @@ import {
     swapFeeAccount,
     sweepFees,
     updateConfig,
+    proposeAdmin,
+    acceptAdmin,
     updateMetadata,
     type Market,
     type MarketView,
@@ -91,12 +93,19 @@ function build(fixture: FixtureInstruction): Promise<PipelineInstruction> {
             return updateConfig({
                 admin: address(i.admin),
                 args: {
-                    admin: optionalAddress(i.args.admin),
                     listingFeeLamports: optionalBigint(i.args.listingFeeLamports),
                     listingFeeRecipient: optionalAddress(i.args.listingFeeRecipient),
                     treasuryOwner: optionalAddress(i.args.treasuryOwner),
                 },
             });
+        case 'proposeAdmin':
+            return proposeAdmin({
+                admin: address(i.admin),
+                payer: address(i.payer),
+                newAdmin: address(i.newAdmin),
+            });
+        case 'acceptAdmin':
+            return acceptAdmin({ newAdmin: address(i.newAdmin) });
         case 'registerStrategy':
             return registerStrategy({
                 payer: address(i.payer),
@@ -175,7 +184,7 @@ function build(fixture: FixtureInstruction): Promise<PipelineInstruction> {
 
 describe('router instruction builders match Rust', () => {
     it('cover every builder', () => {
-        expect(new Set(fixtures.instructions.map((f) => f.name)).size).toBe(11);
+        expect(new Set(fixtures.instructions.map((f) => f.name)).size).toBe(13);
     });
 
     for (const [n, fixture] of fixtures.instructions.entries()) {

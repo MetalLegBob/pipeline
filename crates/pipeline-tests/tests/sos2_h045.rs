@@ -1,7 +1,7 @@
 //! SOS audit 2, H045: `initialize_config` is bound to the router's upgrade authority, runs
 //! once, and only before the freeze. These tests cover the cases the hypothesis lists that
 //! the H035 replay test does not: a non-authority caller, a router frozen before init, and
-//! the unvalidated recipient fields and the event at init.
+//! the recipient fields and the event at init.
 //!
 //! `Env::new` initialises the config, so these tests build a bare SVM with the router
 //! deployed but no config yet.
@@ -81,25 +81,35 @@ fn h045_frozen_before_init_makes_config_impossible() {
     assert!(env.svm.get_account(&pda::config()).is_none());
 }
 
-/// `initialize_config` checks only the listing fee. Recipients are stored as given, so a
-/// default `Pubkey` is accepted for both. This is INFO: only the upgrade authority can
-/// call init, and the config admin can change both fields later. Init emits the same
-/// `ConfigChanged` event as `update_config` (HackHack F-57), so indexers see the
-/// starting config without reading the account.
+/// `initialize_config` refuses an unusable listing-fee recipient, as `update_config` does
+/// (H027). The treasury owner is stored as given: only the upgrade authority
+/// can call init, and the admin can change it later. Init emits the same `ConfigChanged`
+/// event as `update_config` (HackHack F-57), so indexers see the starting config without
+/// reading the account.
 #[test]
-fn h045_init_stores_recipients_unvalidated_and_emits_config_changed() {
+fn h045_init_checks_the_fee_recipient_and_emits_config_changed() {
     let mut env = bare_env();
-    let args = init_args(Pubkey::default(), Pubkey::default());
+    for (bad, error) in [
+        (Pubkey::default(), "ConstraintMut"),
+        (pda::program_data(&client::PROGRAM_ID), "BadFeeRecipient"),
+    ] {
+        let ix = client::initialize_config(&env.admin.pubkey(), &init_args(bad, bad));
+        assert_fails_with(env.send(&[ix], &[]), error);
+        assert!(env.svm.get_account(&pda::config()).is_none());
+    }
+
+    let recipient = Pubkey::new_unique();
+    let args = init_args(recipient, Pubkey::default());
     let ix = client::initialize_config(&env.admin.pubkey(), &args);
-    let meta = env.send(&[ix], &[]).expect("init with default recipients");
+    let meta = env.send(&[ix], &[]).expect("initialize_config");
     let config = client::decode_config(&env.account_data(&pda::config())).expect("config");
-    assert_eq!(config.listing_fee_recipient, Pubkey::default());
+    assert_eq!(config.listing_fee_recipient, recipient);
     assert_eq!(config.treasury_owner, Pubkey::default());
     match events(&meta).as_slice() {
         [pipeline_events::PipelineEvent::ConfigChanged(event)] => {
             assert_eq!(event.admin, env.admin.pubkey());
             assert_eq!(event.listing_fee_lamports, 0);
-            assert_eq!(event.listing_fee_recipient, Pubkey::default());
+            assert_eq!(event.listing_fee_recipient, recipient);
             assert_eq!(event.treasury_owner, Pubkey::default());
         }
         other => panic!("expected one ConfigChanged event, got {other:?}"),

@@ -34,6 +34,11 @@ pub mod pda {
         Pubkey::find_program_address(&[seeds::CONFIG], &PROGRAM_ID).0
     }
 
+    /// Where a proposed admin waits (see [`propose_admin`](super::propose_admin)).
+    pub fn pending_admin() -> Pubkey {
+        Pubkey::find_program_address(&[seeds::PENDING_ADMIN], &PROGRAM_ID).0
+    }
+
     pub fn strategy(strategy_program: &Pubkey) -> Pubkey {
         Pubkey::find_program_address(&[seeds::STRATEGY, strategy_program.as_ref()], &PROGRAM_ID).0
     }
@@ -135,7 +140,6 @@ pub struct ConfigArgs {
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateConfigArgs {
-    pub admin: Option<Pubkey>,
     pub listing_fee_lamports: Option<u64>,
     pub listing_fee_recipient: Option<Pubkey>,
     pub treasury_owner: Option<Pubkey>,
@@ -303,6 +307,7 @@ pub fn initialize_config(admin: &Pubkey, args: &ConfigArgs) -> Instruction {
         AccountMeta::new(*admin, true),
         AccountMeta::new(pda::config(), false),
         AccountMeta::new_readonly(pda::program_data(&PROGRAM_ID), false),
+        AccountMeta::new(args.listing_fee_recipient, false),
         AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
     ];
     accounts.extend(event_cpi_accounts());
@@ -313,13 +318,48 @@ pub fn initialize_config(admin: &Pubkey, args: &ConfigArgs) -> Instruction {
     )
 }
 
+/// `update_config`: the listing fee and the fee wallets. The admin itself changes with
+/// [`propose_admin`] and [`accept_admin`].
 pub fn update_config(admin: &Pubkey, args: &UpdateConfigArgs) -> Instruction {
     let mut accounts = vec![
         AccountMeta::new_readonly(*admin, true),
         AccountMeta::new(pda::config(), false),
+        match args.listing_fee_recipient {
+            Some(recipient) => AccountMeta::new(recipient, false),
+            // Anchor's way to leave an optional account out.
+            None => AccountMeta::new_readonly(PROGRAM_ID, false),
+        },
     ];
     accounts.extend(event_cpi_accounts());
     Instruction::new_with_bytes(PROGRAM_ID, &anchor_data("update_config", args), accounts)
+}
+
+/// `propose_admin`: names the next admin, who takes over by signing [`accept_admin`].
+/// Replaces any earlier proposal; proposing the current admin withdraws it. `payer` pays
+/// the proposal's rent and may be the admin.
+pub fn propose_admin(admin: &Pubkey, payer: &Pubkey, new_admin: &Pubkey) -> Instruction {
+    Instruction::new_with_bytes(
+        PROGRAM_ID,
+        &anchor_data("propose_admin", new_admin),
+        vec![
+            AccountMeta::new_readonly(*admin, true),
+            AccountMeta::new(*payer, true),
+            AccountMeta::new_readonly(pda::config(), false),
+            AccountMeta::new(pda::pending_admin(), false),
+            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+        ],
+    )
+}
+
+/// `accept_admin`, signed by the proposed admin.
+pub fn accept_admin(new_admin: &Pubkey) -> Instruction {
+    let mut accounts = vec![
+        AccountMeta::new(*new_admin, true),
+        AccountMeta::new(pda::config(), false),
+        AccountMeta::new(pda::pending_admin(), false),
+    ];
+    accounts.extend(event_cpi_accounts());
+    Instruction::new_with_bytes(PROGRAM_ID, &anchor_data("accept_admin", &()), accounts)
 }
 
 /// `register_strategy`. `registrar` is the program's upgrade authority or its
