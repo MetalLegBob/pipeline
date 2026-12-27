@@ -39,7 +39,8 @@ Both fixes are live on devnet since 2026-12-19 (tag `v0.6.0`).
 
 **Stronghold of Security (2026-12-27, before mainnet).** No critical, high or medium findings in
 the router, and nothing that lets anyone take a trader's funds, Pipeline's fees or another
-strategy's liquidity. One low finding was fixed; the fix is not deployed yet:
+strategy's liquidity. One low finding was fixed; the fix is live
+on devnet since 2026-12-27 (tag `v0.8.0`):
 
 - **A hostile strategy could pay a trader with the trader's own SOL.** If the trader's wrapped-SOL
   account held lamports not yet counted as tokens, a strategy could sync the account and have
