@@ -660,7 +660,10 @@ pub fn process_instruction(
                 return Err(ProgramError::NotEnoughAccountKeys);
             }
             let st = load_market(&accounts[trade_accounts::MARKET_STATE], program_id)?;
-            let (out, _, _) = quote_blender(&st, req.input_index, req.output_index, req.amount)?;
+            let (gross_out, _, _) =
+                quote_blender(&st, req.input_index, req.output_index, req.amount)?;
+            // Rule 1: pipeline_quote returns exact post-rake net, matching pipeline_swap.
+            let (out, _rake) = stacc_rake::split_stacc_rake(gross_out);
             let enc = borsh::to_vec(&QuoteResult { amount_in: req.amount, amount_out: out })
                 .map_err(|_| BlenderError::BadTradeRequest)?;
             set_return_data(&enc);
