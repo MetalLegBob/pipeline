@@ -1,0 +1,93 @@
+{
+  "schema": "pipeline-strategy-metadata/1",
+  "name": "Orca Whirlpools Adapter",
+  "description": "Thin Pipeline strategy adapter for Orca Whirlpools supporting canonical pools and explicitly pinned stacc-controlled WhirlpoolsConfig deployments with exact Q64.64 quoting and Token-2022 transfer-fee accounting.",
+  "category": "amm",
+  "tags": [
+    "clmm",
+    "orca",
+    "whirlpool",
+    "token-2022"
+  ],
+  "links": {
+    "website": "https://x.com/staccoverflow",
+    "twitter": "https://x.com/staccoverflow",
+    "docs": "https://github.com/staccoverflow/pipeline/blob/main/docs/STRATEGY-ORCA.md"
+  },
+  "init": {
+    "description": "Registers an Orca Whirlpool (canonical or pinned WhirlpoolsConfig) as a Pipeline market with adapter custody vaults.",
+    "idl_type": "InitParams",
+    "market_state": "new_keypair",
+    "args": [
+      {
+        "name": "mode",
+        "type": "u8",
+        "label": "Adapter mode (0 = Canonical, 1 = PinnedConfig)"
+      },
+      {
+        "name": "expected_config",
+        "type": "pubkey",
+        "label": "Expected WhirlpoolsConfig (all-zeros for unpinned canonical)"
+      },
+      {
+        "name": "expected_whirlpool_program",
+        "type": "pubkey",
+        "label": "Whirlpool owner program ID"
+      }
+    ],
+    "accounts": [
+      {
+        "name": "whirlpool",
+        "source": "input:whirlpool"
+      },
+      {
+        "name": "whirlpool_program",
+        "source": "input:whirlpool_program"
+      },
+      {
+        "name": "mint_a",
+        "source": "input:mint_a"
+      },
+      {
+        "name": "mint_b",
+        "source": "input:mint_b"
+      },
+      {
+        "name": "adapter_vault_a",
+        "source": "ata:market_state,input:mint_a",
+        "writable": true
+      },
+      {
+        "name": "adapter_vault_b",
+        "source": "ata:market_state,input:mint_b",
+        "writable": true
+      },
+      {
+        "name": "token_program_a",
+        "source": "token_program_of:input:mint_a"
+      },
+      {
+        "name": "token_program_b",
+        "source": "token_program_of:input:mint_b"
+      },
+      {
+        "name": "associated_token_program",
+        "source": "associated_token_program"
+      },
+      {
+        "name": "whirlpools_config",
+        "source": "input:whirlpools_config"
+      }
+    ]
+  },
+  "security": {
+    "contact": "@staccoverflow"
+  },
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 1,
+    "percent": "0.01%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
