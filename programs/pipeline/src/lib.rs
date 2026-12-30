@@ -22,6 +22,8 @@ use anchor_lang::solana_program::{bpf_loader_upgradeable, system_program};
 use pipeline_strategy_interface::{self as psi, seeds, TradeMode};
 use token::associated_token_address;
 
+pub mod referral;
+pub use referral::*;
 mod token;
 
 declare_id!("PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34");
@@ -707,6 +709,81 @@ pub mod pipeline {
             amount,
         });
         Ok(())
+    }
+
+    /// Initializes the global referral & tiered route-capped fee config (admin only).
+    pub fn init_referral_config(
+        ctx: Context<InitReferralConfig>,
+        args: ReferralConfigArgs,
+    ) -> Result<()> {
+        referral::handle_init_referral_config(ctx, args)
+    }
+
+    /// Updates referral split ratio, fee tier defaults, route cap, or pause flag (admin only).
+    pub fn update_referral_config(
+        ctx: Context<UpdateReferralConfig>,
+        args: UpdateReferralConfigArgs,
+    ) -> Result<()> {
+        referral::handle_update_referral_config(ctx, args)
+    }
+
+    /// Binds a permanent wallet-bound `ReferralNode` PDA (immutable unless opt-in cooldown set).
+    pub fn bind_referral_node(
+        ctx: Context<BindReferralNode>,
+        args: BindReferralArgs,
+    ) -> Result<()> {
+        referral::handle_bind_referral_node(ctx, args)
+    }
+
+    /// Rebinds an opt-in cooldown referral node while preserving strict `bind_seq` monotonicity.
+    pub fn rebind_referral_node(ctx: Context<RebindReferralNode>) -> Result<()> {
+        referral::handle_rebind_referral_node(ctx)
+    }
+
+    /// Configures a market creator's referral pointer and optional strategy fee tier override.
+    pub fn set_strategy_referral(
+        ctx: Context<SetStrategyReferral>,
+        args: StrategyReferralArgs,
+    ) -> Result<()> {
+        referral::handle_set_strategy_referral(ctx, args)
+    }
+
+    /// Advances one permissionless deferred geometric split step up the referral tree.
+    pub fn crank_referral_distribute(ctx: Context<CrankReferralDistribute>) -> Result<()> {
+        referral::handle_crank_referral_distribute(ctx)
+    }
+
+    /// Pulls settled claimable referral fees to the owner's token account (checks-effects-interactions).
+    pub fn claim_referral_fees<'info>(
+        ctx: Context<'info, ClaimReferralFees<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        referral::handle_claim_referral_fees(ctx, amount)
+    }
+
+    /// Moves collected market fees into the referral custody vault for the market creator or treasury.
+    pub fn sweep_fee_to_referral_pool<'info>(
+        ctx: Context<'info, SweepFeeToReferralPool<'info>>,
+    ) -> Result<()> {
+        referral::handle_sweep_fee_to_referral_pool(ctx)
+    }
+
+    /// Initializes a per-owner, per-mint `ReferralLedger` PDA idempotently.
+    pub fn init_referral_ledger(ctx: Context<InitReferralLedger>) -> Result<()> {
+        referral::handle_init_referral_ledger(ctx)
+    }
+
+    /// Initializes a quiet-side per-trader `ActorRatchet` PDA idempotently.
+    pub fn init_actor_ratchet(ctx: Context<InitActorRatchet>) -> Result<()> {
+        referral::handle_init_actor_ratchet(ctx)
+    }
+
+    /// Swaps through a market using tiered protocol fees (0..=25 bps) with O(1) referral accrual.
+    pub fn swap_with_referral<'info>(
+        ctx: Context<'info, SwapWithReferral<'info>>,
+        args: SwapArgs,
+    ) -> Result<()> {
+        referral::handle_swap_with_referral(ctx, args)
     }
 }
 
