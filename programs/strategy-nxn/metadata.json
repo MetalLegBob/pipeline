@@ -1,0 +1,52 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "N*N Matrix Composable Strategy (12x12)",
+  "slug": "strategy-nxn",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "toro_protocol_program": "toroWtvp7DNVwSBp3RiYf3g8yydrmRUgmmvfHkwBbqG",
+    "torosol_v2_immutable": "54LiNvF98vqGxZvwsMtLiHrioJa779hWidbfWUBYaGNC",
+    "orca_whirlpool_program": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+    "orca_grandfathered_config_authority": "12Nqk2jyA3XNe3rPxAaLFixytmohnMrBfCsdwrCfWNm2",
+    "orca_grandfathered_configs": 384,
+    "orca_grandfathered_pools": 1832,
+    "orca_protocol_fee_target_bps": 1,
+    "permissionless_lst_engine": "5f7YRhNMtZxAANQQV4B78keMFGiz8gTvAHA4p3Dj3kLp",
+    "fomo3d_site": "https://lastbidwins.fun",
+    "fomo3d_repo": "https://github.com/staccDOTsol/fomo3d.autist.design",
+    "lp_zap_program": "9D2CVzKrvB8MYXZhZzRS3a7BdDBbdzVKqFd82QnVVzjA",
+    "sexicurves_program": "EnbEwqDBTaUPNAfncLM7b1R9mxod1CmLp4ULNxFoNF1Q",
+    "blender_vaults_program": "8gyrzcYivmXj4itFgTTbXbdnusVUQRQ6AyqhQvqo8XXQ",
+    "blender_venue_program": "9ENg28pf5XrzQb9syLZyb9VWmUT4widnNyR3aaCN43k7",
+    "blender_binary_program": "55U6wiXKCSjh8YzN1hmcaag2cEmRKW7NXGVpC15dKwen",
+    "hooked_100x_repo_note": "hooked-ngu +-100x power-leverage pairs and dnvault; no deployed strategy program ID yet",
+    "gacha_vrf_program": "DwSZhGWAdrAp3Tu7FDpXnainQKpXkW5bozG681gAXpL5",
+    "cc_vrf_program": "ccvrfu3fSpbnPLiUqdWAt85Zn9nq96ekwGTbHqGtdgQ",
+    "token_wrap_program": "TwRapQCDhWkZRrDaHfZGuHxkZ91gHDRkyuzNqeU5MgR",
+    "onlykings_launch_program": "LNCHrLBqZpUmvvB7Nn5VZbdD5mW9WVWdU1Hs2k9bKqm",
+    "onlykings_ve_program": "VEEgcPaDDxbc3WBCTfkMLUxrhUzaiofJxw3Gh2RjFFT",
+    "rent_float_dev_recipient": "WzMaL78srutrF6CsxEkWuhMaDF5HZA6jNRaEPengqpb",
+    "interop": "MetalLegBob/fantastical-finance-factory (MOTION/ZIG/ZAG Conversion Vault + 24-pool lattice)"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "underlying_index_0",
+  "features": [
+    "12x12 N*N Matrix across all 12 staccDOTsol mainnet offerings (144 pair routes plus bitmask routes)",
+    "Conservative per-leg fee envelope with 25 bps composite cap and monotonic sequential composition",
+    "Pair route diagonal support plus strict invalid mask, empty route and duplicate leg rejection",
+    "SlotReferenceFee dual quadratic repetition ratchet with bystander and dust immunity",
+    "Deferred Geometric Referral Tree with O(1) credit, geometric crank and cycle-proof bind_seq ordering",
+    "Orca 384 grandfathered configs / 1832 pools with 1 bp protocol fee target, Token-2022 fees",
+    "Clean interoperability with MetalLegBob/fantastical-finance-factory MOTION/ZIG/ZAG Conversion Vault and 24-pool lattice"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 5,
+    "percent": "0.05%",
+    "mode": "conserved_in_kind_transparent"
+  }
+}
