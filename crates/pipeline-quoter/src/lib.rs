@@ -616,10 +616,19 @@ impl Quoter {
         data[32..64].copy_from_slice(owner.as_ref());
         data[64..72].copy_from_slice(&amount.to_le_bytes());
         data[108] = 1; // AccountState::Initialized
+        let rent = self.svm.minimum_balance_for_rent_exemption(data.len());
+        let mut lamports = rent;
+        if client::wallet::is_native(mint, token_program) {
+            // SPL Token moves lamports with wrapped SOL. Mark the account as
+            // native and back its token amount above the rent-exempt reserve.
+            data[109..113].copy_from_slice(&1u32.to_le_bytes());
+            data[113..121].copy_from_slice(&rent.to_le_bytes());
+            lamports = rent.checked_add(amount).ok_or(QuoteError::Overflow)?;
+        }
         self.set_account(
             address,
             Account {
-                lamports: self.svm.minimum_balance_for_rent_exemption(data.len()),
+                lamports,
                 data,
                 owner: *token_program,
                 executable: false,
@@ -732,5 +741,52 @@ mod tests {
         assert_eq!(quoter.account(&address).unwrap().data, account.data);
         quoter.remove_account(&address);
         assert_eq!(quoter.account(&address), None);
+    }
+
+    #[test]
+    fn synthetic_wrapped_sol_has_native_reserve_and_backing() {
+        let mut q = Quoter::new();
+        let mint = client::wallet::NATIVE_MINT;
+        let owner = Pubkey::new_unique();
+        let token = client::TOKEN_PROGRAM_ID;
+        let mut data = vec![0; 82];
+        data[44] = 9;
+        data[45] = 1;
+        q.set_account(
+            mint,
+            Account {
+                data,
+                owner: token,
+                lamports: q.svm.minimum_balance_for_rent_exemption(82),
+                ..Account::default()
+            },
+        )
+        .unwrap();
+        let rent = q.svm.minimum_balance_for_rent_exemption(165);
+        let non_native = Pubkey::new_unique();
+        q.set_account(non_native, q.account(&mint).unwrap())
+            .unwrap();
+        let ordinary = q
+            .synthetic_token_account(&non_native, &token, &owner, 42)
+            .unwrap();
+        let account = q.account(&ordinary).unwrap();
+        assert_eq!(&account.data[109..113], &0u32.to_le_bytes());
+        assert_eq!(account.lamports, rent);
+
+        for amount in [0, 10_000_003u64] {
+            let key = q
+                .synthetic_token_account(&mint, &token, &owner, amount)
+                .unwrap();
+            let a = q.account(&key).unwrap();
+            assert_eq!(&a.data[109..113], &1u32.to_le_bytes());
+            assert_eq!(&a.data[113..121], &rent.to_le_bytes());
+            assert_eq!(&a.data[64..72], &amount.to_le_bytes());
+            assert_eq!(a.lamports, rent + amount);
+            q.remove_account(&key);
+        }
+        assert!(matches!(
+            q.synthetic_token_account(&mint, &token, &owner, u64::MAX),
+            Err(QuoteError::Overflow)
+        ));
     }
 }
