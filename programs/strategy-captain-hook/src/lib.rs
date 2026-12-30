@@ -1260,9 +1260,20 @@ pub fn process_instruction(
             );
             check_holder_gate(pre_existing, state.params.holder_gate_min_balance)?;
             let outcome = quote_trade(&state, req.input_index, req.output_index, req.amount)?;
+            // Rule 1: on buys pipeline_swap rakes the token output, so pipeline_quote
+            // returns the exact post-rake net. On sells the conserved rake is withheld
+            // from the credited token input inside the vault, so the trader receives
+            // the full quoted output.
+            let amount_out = if req.output_index == 1 {
+                let (net_out, _rake) =
+                    stacc_rake::split_stacc_rake(outcome.amount_out);
+                net_out
+            } else {
+                outcome.amount_out
+            };
             let enc = borsh::to_vec(&QuoteResult {
                 amount_in: outcome.amount_in,
-                amount_out: outcome.amount_out,
+                amount_out,
             })
             .map_err(|_| CaptainHookError::BadTradeRequest)?;
             set_return_data(&enc);
