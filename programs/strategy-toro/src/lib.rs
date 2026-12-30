@@ -1013,9 +1013,11 @@ fn process_quote(
         req.amount,
         slot,
     )?;
+    // Rule 1: pipeline_quote returns exact post-rake net, matching pipeline_swap.
+    let (amount_out, _rake) = stacc_rake::split_stacc_rake(q.amount_out);
     let res = QuoteResult {
         amount_in: req.amount,
-        amount_out: q.amount_out,
+        amount_out,
     };
     let encoded = borsh::to_vec(&res).map_err(|_| ToroStrategyError::BadTradeRequest)?;
     set_return_data(&encoded);
