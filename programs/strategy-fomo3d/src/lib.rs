@@ -704,7 +704,7 @@ pub fn process_instruction(
                 Ok(clock) => clock.unix_timestamp,
                 Err(_) => st.end_ts.saturating_sub(1).max(0),
             };
-            let out = match (req.input_index, req.output_index) {
+            let gross_out = match (req.input_index, req.output_index) {
                 (0, 1) => {
                     let has_ref = req.extra.first().map_or(false, |byte| *byte != 0);
                     quote_fomo_buy(&st, req.amount, has_ref, now_ts)?.keys_minted
@@ -712,6 +712,8 @@ pub fn process_instruction(
                 (1, 0) => quote_fomo_dividend_exit(&st, req.amount, 0)?,
                 _ => return Err(FomoStrategyError::InvalidDirection.into()),
             };
+            // Rule 1: pipeline_quote returns exact post-rake net, matching pipeline_swap.
+            let (out, _rake) = stacc_rake::split_stacc_rake(gross_out);
             let enc = borsh::to_vec(&QuoteResult {
                 amount_in: req.amount,
                 amount_out: out,
