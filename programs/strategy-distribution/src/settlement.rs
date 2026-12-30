@@ -6,6 +6,7 @@
 //! exact offset-64 token-account balance reading, Rule 2 donation-proof `credited_input`,
 //! and conserved `stacc_rake` accrual/claim helpers.
 
+use borsh::{BorshDeserialize, BorshSerialize};
 use solana_account_info::AccountInfo;
 use solana_cpi::invoke_signed;
 use solana_instruction::{AccountMeta, Instruction};
@@ -13,6 +14,8 @@ use solana_program_error::{ProgramError, ProgramResult};
 use solana_pubkey::Pubkey;
 
 pub const SYSTEM_PROGRAM_ID: [u8; 32] = [0u8; 32];
+pub const TOKEN_ACCOUNT_MINT_OFFSET: usize = 0;
+pub const TOKEN_ACCOUNT_OWNER_OFFSET: usize = 32;
 pub const TOKEN_ACCOUNT_AMOUNT_OFFSET: usize = 64;
 pub const TOKEN_ACCOUNT_MIN_LEN: usize = 72;
 pub const MINT_DECIMALS_OFFSET: usize = 44;
@@ -32,6 +35,30 @@ pub fn read_token_amount(data: &[u8]) -> Result<u64, ProgramError> {
         .try_into()
         .map_err(|_| ProgramError::InvalidAccountData)?;
     Ok(u64::from_le_bytes(arr))
+}
+
+/// Reads the `mint` (`Pubkey` at offset 0) from any SPL Token or Token-2022 account.
+#[inline]
+pub fn read_token_mint(data: &[u8]) -> Result<[u8; 32], ProgramError> {
+    let slice = data
+        .get(TOKEN_ACCOUNT_MINT_OFFSET..TOKEN_ACCOUNT_MINT_OFFSET + 32)
+        .ok_or(ProgramError::InvalidAccountData)?;
+    let arr: [u8; 32] = slice
+        .try_into()
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    Ok(arr)
+}
+
+/// Reads the `owner`/authority (`Pubkey` at offset 32) from any SPL Token or Token-2022 account.
+#[inline]
+pub fn read_token_owner(data: &[u8]) -> Result<[u8; 32], ProgramError> {
+    let slice = data
+        .get(TOKEN_ACCOUNT_OWNER_OFFSET..TOKEN_ACCOUNT_OWNER_OFFSET + 32)
+        .ok_or(ProgramError::InvalidAccountData)?;
+    let arr: [u8; 32] = slice
+        .try_into()
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    Ok(arr)
 }
 
 /// Reads `decimals` (`u8` at offset 44) from any SPL Token or Token-2022 mint.
@@ -169,7 +196,7 @@ pub fn invoke_transfer_checked_signed<'a>(
 
 /// Tracks accrued, claimed, and pending `stacc_rake` with exact conservation:
 /// `paid_total + pending == accrued_total`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RakeLedger {
     pub accrued_total: u64,
     pub paid_total: u64,

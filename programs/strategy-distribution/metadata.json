@@ -8,6 +8,7 @@
   "status": "prototype_host_tested_unaudited",
   "mainnet_references": {
     "nfting_program": "14m2HBX8Y3FVNwdxGLhnDBHhsHG9QhjNfP7thXqm8iRb",
+    "launch_composer_program": "GW9GbUmt39QZ7spBxMWAESjGcbZmJZccvTQ93gCBpD68",
     "bubblegum_program": "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY",
     "ouija_group_program": "EsrqfUpGRmYppZJ6spQtQJ2QzdSCQHYhvYXXHgpBRqhG",
     "ouija_repo": "https://github.com/staccDOTsol/ouija-solana-tor-identity-collapse",

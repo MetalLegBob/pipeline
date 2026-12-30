@@ -24,10 +24,11 @@ use pipeline_strategy_interface::{
 use sha2::{Digest, Sha256};
 use sha3::{Keccak256, Sha3_256};
 use solana_account_info::AccountInfo;
-use solana_cpi::set_return_data;
+use solana_cpi::{invoke_signed, set_return_data};
 use solana_msg::msg;
 use solana_program_error::{ProgramError, ProgramResult};
 use solana_pubkey::Pubkey;
+use solana_sysvar::{rent::Rent, Sysvar};
 
 #[cfg(not(feature = "no-entrypoint"))]
 use solana_program_entrypoint::entrypoint;
@@ -52,6 +53,34 @@ pub const MIN_ROUND_TIMEOUT_SECONDS: u32 = 7 * 24 * 60 * 60;
 pub const MAX_ROUND_TIMEOUT_SECONDS: u32 = 365 * 24 * 60 * 60;
 /// Maximum accepted rarity score.
 pub const MAX_RARITY_SCORE: u8 = 100;
+/// toro-compose / launch-composer Nash-table fee splitter program ID.
+pub const LAUNCH_COMPOSER_PROGRAM_ID: &str = "GW9GbUmt39QZ7spBxMWAESjGcbZmJZccvTQ93gCBpD68";
+/// Verified `@staccoverflow` mainnet fee recipient wallet.
+pub const STACC_FEE_RECIPIENT: Pubkey =
+    Pubkey::from_str_const(stacc_rake::STACC_FEE_RECIPIENT);
+/// Associated Token Account program (`ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL`).
+pub const ASSOCIATED_TOKEN_PROGRAM_ID: Pubkey =
+    Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
+/// Fixed accounts passed after `pipeline_init_market`'s fixed accounts.
+pub mod init_strategy_accounts {
+    /// Writable quote vault (mint A), owned (token authority) by the `market_state` PDA.
+    pub const VAULT_A: usize = pipeline_strategy_interface::init_accounts::LEN;
+    /// Writable quote vault (mint B), owned (token authority) by the `market_state` PDA.
+    pub const VAULT_B: usize = pipeline_strategy_interface::init_accounts::LEN + 1;
+    pub const LEN: usize = pipeline_strategy_interface::init_accounts::LEN + 2;
+}
+
+/// Accounts of the direct `claim_stacc_rake` instruction. Trailing accounts are forwarded
+/// verbatim to `transfer_checked` as transfer-hook accounts.
+pub mod claim_accounts {
+    pub const MARKET_STATE: usize = 0;
+    pub const OUTPUT_VAULT: usize = 1;
+    pub const RAKE_ATA: usize = 2;
+    pub const MINT: usize = 3;
+    pub const TOKEN_PROGRAM: usize = 4;
+    pub const LEN: usize = 5;
+}
 
 /// SIMD-0385 TransactionV1 version prefix.
 pub const V1_VERSION_PREFIX: u8 = 0x81;
@@ -1167,6 +1196,9 @@ impl DistributionInitParams {
 pub struct DistributionMarketState {
     pub magic: [u8; 8],
     pub market_signer: [u8; 32],
+    /// Canonical bump for `[MARKET_SEED, digest(params)]`, letting the state PDA sign
+    /// token transfers out of its vaults.
+    pub bump: u8,
     pub params: DistributionInitParams,
     pub distribution: DistributionRound,
     pub identity_hook_digest: [u8; 32],
@@ -1175,12 +1207,25 @@ pub struct DistributionMarketState {
     pub volume_in: u64,
     pub volume_out: u64,
     pub swaps: u64,
+    /// Recorded reserve of the mint-A vault: donation-proof baseline for Rule 2
+    /// `credited_input_delta` and output payout accounting.
+    pub reserve_a: u64,
+    /// Recorded reserve of the mint-B vault: donation-proof baseline for Rule 2
+    /// `credited_input_delta` and output payout accounting.
+    pub reserve_b: u64,
+    /// Conserved transparent stacc rake ledger, denominated in mint A.
+    pub rake_a: settlement::RakeLedger,
+    /// Conserved transparent stacc rake ledger, denominated in mint B.
+    pub rake_b: settlement::RakeLedger,
 }
 
 impl DistributionMarketState {
     pub fn new(
         market_signer: [u8; 32],
+        bump: u8,
         params: DistributionInitParams,
+        reserve_a: u64,
+        reserve_b: u64,
     ) -> Result<Self, DistributionError> {
         params.validate()?;
         let distribution = DistributionRound::from_params(&params)?;
@@ -1196,6 +1241,7 @@ impl DistributionMarketState {
         Ok(Self {
             magic: MARKET_MAGIC,
             market_signer,
+            bump,
             params,
             distribution,
             identity_hook_digest,
@@ -1204,6 +1250,10 @@ impl DistributionMarketState {
             volume_in: 0,
             volume_out: 0,
             swaps: 0,
+            reserve_a,
+            reserve_b,
+            rake_a: settlement::RakeLedger::default(),
+            rake_b: settlement::RakeLedger::default(),
         })
     }
 }
@@ -1317,9 +1367,396 @@ fn load_market(
     if data.len() < 8 || data[..8] != MARKET_MAGIC {
         return Err(DistributionError::InvalidMarketState.into());
     }
-    let mut slice = data.as_ref();
+    let mut slice: &[u8] = &data;
     DistributionMarketState::deserialize(&mut slice)
         .map_err(|_| DistributionError::InvalidMarketState.into())
+}
+
+fn store_market(account: &AccountInfo, state: &DistributionMarketState) -> ProgramResult {
+    let encoded = borsh::to_vec(state).map_err(|_| DistributionError::InvalidMarketState)?;
+    let mut destination = account.try_borrow_mut_data()?;
+    if destination.len() < encoded.len() {
+        return Err(ProgramError::AccountDataTooSmall);
+    }
+    destination[..encoded.len()].copy_from_slice(&encoded);
+    Ok(())
+}
+
+/// Validates that `account` is the expected token account, holds `expected_mint`, and is
+/// owned by `authority` (the `market_state` PDA owns both strategy vaults).
+fn validate_vault(
+    account: &AccountInfo,
+    expected_key: &[u8; 32],
+    expected_mint: &[u8; 32],
+    authority: &[u8; 32],
+) -> ProgramResult {
+    if account.key.to_bytes() != *expected_key {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    let data = account.try_borrow_data()?;
+    if data.len() < settlement::TOKEN_ACCOUNT_MIN_LEN {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    if settlement::read_token_mint(&data)? != *expected_mint {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    if settlement::read_token_owner(&data)? != *authority {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    Ok(())
+}
+
+fn market_seed_bytes<'a>(digest: &'a [u8; 32], bump: &'a [u8; 1]) -> [&'a [u8]; 3] {
+    [MARKET_SEED, digest, bump]
+}
+
+fn process_init_market(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    instruction_data: &[u8],
+) -> ProgramResult {
+    let raw = psi::parse_instruction::<Vec<u8>>(psi::discriminator::INIT_MARKET, instruction_data)
+        .ok_or(DistributionError::BadInitData)?;
+    let params = DistributionInitParams::try_from_slice(&raw)
+        .map_err(|_| DistributionError::BadInitData)?;
+    params.validate()?;
+    if accounts.len() < init_strategy_accounts::LEN {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let (expected, bump) = market_pda(program_id, &params)?;
+    let state_account = &accounts[init_accounts::MARKET_STATE];
+    if state_account.key != &expected {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    let signer = pipeline_market_signer(program_id, state_account.key);
+    if accounts[init_accounts::MARKET_SIGNER].key != &signer {
+        return Err(DistributionError::InvalidMarketSigner.into());
+    }
+    let payer = &accounts[init_accounts::PAYER];
+    let system_program = &accounts[init_accounts::SYSTEM_PROGRAM];
+    if system_program.key.to_bytes() != settlement::SYSTEM_PROGRAM_ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let vault_a_acc = &accounts[init_strategy_accounts::VAULT_A];
+    let vault_b_acc = &accounts[init_strategy_accounts::VAULT_B];
+    let state_key_bytes = state_account.key.to_bytes();
+    validate_vault(
+        vault_a_acc,
+        &params.vault_a,
+        &params.mint_a,
+        &state_key_bytes,
+    )?;
+    validate_vault(
+        vault_b_acc,
+        &params.vault_b,
+        &params.mint_b,
+        &state_key_bytes,
+    )?;
+    let reserve_a = {
+        let data = vault_a_acc.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    let reserve_b = {
+        let data = vault_b_acc.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    let digest = params.digest()?;
+    let state = DistributionMarketState::new(
+        signer.to_bytes(),
+        bump,
+        params,
+        reserve_a,
+        reserve_b,
+    )?;
+    let encoded = borsh::to_vec(&state).map_err(|_| DistributionError::BadInitData)?;
+    let space = encoded.len();
+    let lamports = Rent::get()?.minimum_balance(space);
+    let bump_seed = [bump];
+    let seed_bytes = market_seed_bytes(&digest, &bump_seed);
+    let signer_seeds: &[&[&[u8]]] = &[&seed_bytes];
+
+    // Pre-funded-safe PDA creation: rent from payer[2], then only the market_state PDA
+    // is allocated and assigned. The payer is never reassigned or allocated.
+    let transfer_ix =
+        settlement::build_system_transfer_ix(payer.key, state_account.key, lamports);
+    invoke_signed(
+        &transfer_ix,
+        &[payer.clone(), state_account.clone(), system_program.clone()],
+        signer_seeds,
+    )?;
+    let allocate_ix = settlement::build_system_allocate_ix(state_account.key, space as u64);
+    invoke_signed(
+        &allocate_ix,
+        &[state_account.clone(), system_program.clone()],
+        signer_seeds,
+    )?;
+    let assign_ix = settlement::build_system_assign_ix(state_account.key, program_id);
+    invoke_signed(
+        &assign_ix,
+        &[state_account.clone(), system_program.clone()],
+        signer_seeds,
+    )?;
+
+    store_market(state_account, &state)?;
+    msg!("strategy-distribution: initialized distribution market");
+    Ok(())
+}
+
+fn execute_swap(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    req: &SwapRequest,
+) -> ProgramResult {
+    if req.trade.mode != TradeMode::ExactIn {
+        return Err(DistributionError::ExactOutUnsupported.into());
+    }
+    if accounts.len() < trade_accounts::LEN + 1 {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let state_acc = &accounts[trade_accounts::MARKET_STATE];
+    let mut state = load_market(state_acc, program_id)?;
+    let signer = &accounts[trade_accounts::MARKET_SIGNER];
+    if !signer.is_signer || signer.key.to_bytes() != state.market_signer {
+        return Err(DistributionError::InvalidMarketSigner.into());
+    }
+    let expected_hook = validate_domain_hook(
+        &state.params.identity_pubkey,
+        &state.params.identity_onion,
+        &state.params.domain_label,
+    )?;
+    if expected_hook != state.identity_hook_digest {
+        return Err(DistributionError::InvalidDomainHook.into());
+    }
+    let input_index = req.trade.input_index;
+    let output_index = req.trade.output_index;
+    let (expected_in_vault, expected_out_vault, expected_in_mint, expected_out_mint) =
+        match (input_index, output_index) {
+            (0, 1) => (
+                state.params.vault_a,
+                state.params.vault_b,
+                state.params.mint_a,
+                state.params.mint_b,
+            ),
+            (1, 0) => (
+                state.params.vault_b,
+                state.params.vault_a,
+                state.params.mint_b,
+                state.params.mint_a,
+            ),
+            _ => return Err(DistributionError::InvalidPairIndices.into()),
+        };
+    let input_vault = &accounts[trade_accounts::INPUT_VAULT];
+    let output_vault = &accounts[trade_accounts::LEN];
+    if input_vault.key.to_bytes() != expected_in_vault
+        || output_vault.key.to_bytes() != expected_out_vault
+        || accounts[trade_accounts::INPUT_MINT].key.to_bytes() != expected_in_mint
+        || accounts[trade_accounts::OUTPUT_MINT].key.to_bytes() != expected_out_mint
+    {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    let state_key_bytes = state_acc.key.to_bytes();
+    validate_vault(
+        input_vault,
+        &expected_in_vault,
+        &expected_in_mint,
+        &state_key_bytes,
+    )?;
+    validate_vault(
+        output_vault,
+        &expected_out_vault,
+        &expected_out_mint,
+        &state_key_bytes,
+    )?;
+
+    // Rule 2: measure the real input vault balance and credit only the delta over the
+    // recorded reserve, capped by what the router actually sent in this call.
+    let vault_balance = {
+        let data = input_vault.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    let input_reserve = if input_index == 0 {
+        state.reserve_a
+    } else {
+        state.reserve_b
+    };
+    let output_reserve = if output_index == 0 {
+        state.reserve_a
+    } else {
+        state.reserve_b
+    };
+    let credited = settlement::credited_input_delta(
+        vault_balance,
+        input_reserve,
+        req.amount_sent,
+    );
+    // Rule 1: the swap path uses the exact same deterministic quote math as pipeline_quote.
+    let quote = quote_distribution_swap(
+        &state,
+        input_index,
+        output_index,
+        credited,
+        &req.trade.extra,
+    )?;
+    if quote.amount_out < req.min_amount_out {
+        return Err(DistributionError::SlippageExceeded.into());
+    }
+    if state.fees_accrued.len() != quote.fee_splits.len() {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    for (accrued, split) in state.fees_accrued.iter_mut().zip(quote.fee_splits.iter()) {
+        *accrued = accrued
+            .checked_add(*split)
+            .ok_or(DistributionError::ArithmeticOverflow)?;
+    }
+
+    // Conserved in-kind stacc rake via RakeLedger: net_out + rake == gross_out.
+    let gross_out = quote.amount_out;
+    let mut ledger = if output_index == 0 {
+        state.rake_a
+    } else {
+        state.rake_b
+    };
+    let (net_out, _rake) = ledger.split_and_accrue(gross_out, stacc_rake::STACC_RAKE_BPS)?;
+    let next_input_reserve = input_reserve
+        .checked_add(credited)
+        .ok_or(DistributionError::ArithmeticOverflow)?;
+    let next_output_reserve = output_reserve
+        .checked_sub(gross_out)
+        .ok_or(ProgramError::InsufficientFunds)?;
+    if input_index == 0 {
+        state.reserve_a = next_input_reserve;
+        state.reserve_b = next_output_reserve;
+        state.rake_b = ledger;
+    } else {
+        state.reserve_b = next_input_reserve;
+        state.reserve_a = next_output_reserve;
+        state.rake_a = ledger;
+    }
+    state.volume_in = state
+        .volume_in
+        .checked_add(credited)
+        .ok_or(DistributionError::ArithmeticOverflow)?;
+    state.volume_out = state
+        .volume_out
+        .checked_add(gross_out)
+        .ok_or(DistributionError::ArithmeticOverflow)?;
+    state.swaps = state
+        .swaps
+        .checked_add(1)
+        .ok_or(DistributionError::ArithmeticOverflow)?;
+
+    let digest = state.params.digest()?;
+    let bump_seed = [state.bump];
+    let seed_bytes = market_seed_bytes(&digest, &bump_seed);
+    let signer_seeds: &[&[&[u8]]] = &[&seed_bytes];
+    settlement::invoke_transfer_checked_signed(
+        &accounts[trade_accounts::OUTPUT_TOKEN_PROGRAM],
+        output_vault,
+        &accounts[trade_accounts::OUTPUT_MINT],
+        &accounts[trade_accounts::TRADER_OUTPUT],
+        state_acc,
+        net_out,
+        &accounts[trade_accounts::LEN + 1..],
+        signer_seeds,
+    )?;
+    store_market(state_acc, &state)?;
+    msg!("strategy-distribution: swap settled with Nash fee split and conserved stacc rake");
+    Ok(())
+}
+
+fn process_claim_stacc_rake(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    if accounts.len() < claim_accounts::LEN {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let state_acc = &accounts[claim_accounts::MARKET_STATE];
+    let mut state = load_market(state_acc, program_id)?;
+    let vault = &accounts[claim_accounts::OUTPUT_VAULT];
+    let rake_ata = &accounts[claim_accounts::RAKE_ATA];
+    let mint = &accounts[claim_accounts::MINT];
+    let token_program = &accounts[claim_accounts::TOKEN_PROGRAM];
+    let mint_key = mint.key.to_bytes();
+    let (expected_vault, expected_mint, ledger_is_a) = if mint_key == state.params.mint_a {
+        (state.params.vault_a, state.params.mint_a, true)
+    } else if mint_key == state.params.mint_b {
+        (state.params.vault_b, state.params.mint_b, false)
+    } else {
+        return Err(DistributionError::InvalidMarketState.into());
+    };
+    if vault.key.to_bytes() != expected_vault {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    let (expected_ata, _) = Pubkey::find_program_address(
+        &[
+            STACC_FEE_RECIPIENT.as_ref(),
+            token_program.key.as_ref(),
+            mint.key.as_ref(),
+        ],
+        &ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
+    if rake_ata.key != &expected_ata {
+        return Err(DistributionError::InvalidMarketState.into());
+    }
+    {
+        let data = rake_ata.try_borrow_data()?;
+        if data.len() < settlement::TOKEN_ACCOUNT_MIN_LEN {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        if settlement::read_token_mint(&data)? != expected_mint
+            || settlement::read_token_owner(&data)? != STACC_FEE_RECIPIENT.to_bytes()
+        {
+            return Err(DistributionError::InvalidMarketState.into());
+        }
+    }
+    {
+        let data = vault.try_borrow_data()?;
+        if data.len() < settlement::TOKEN_ACCOUNT_MIN_LEN {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        if settlement::read_token_mint(&data)? != expected_mint
+            || settlement::read_token_owner(&data)? != state_acc.key.to_bytes()
+        {
+            return Err(DistributionError::InvalidMarketState.into());
+        }
+    }
+    let mut ledger = if ledger_is_a {
+        state.rake_a
+    } else {
+        state.rake_b
+    };
+    let payout = ledger.take_claimable()?;
+    if payout == 0 {
+        return Ok(());
+    }
+    let vault_balance = {
+        let data = vault.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    if vault_balance < payout {
+        return Err(ProgramError::InsufficientFunds);
+    }
+    // Checks-effects-interactions: persist the claimed ledger before paying out rake.
+    if ledger_is_a {
+        state.rake_a = ledger;
+    } else {
+        state.rake_b = ledger;
+    }
+    store_market(state_acc, &state)?;
+    let digest = state.params.digest()?;
+    let bump_seed = [state.bump];
+    let seed_bytes = market_seed_bytes(&digest, &bump_seed);
+    let signer_seeds: &[&[&[u8]]] = &[&seed_bytes];
+    settlement::invoke_transfer_checked_signed(
+        token_program,
+        vault,
+        mint,
+        rake_ata,
+        state_acc,
+        payout,
+        &accounts[claim_accounts::LEN..],
+        signer_seeds,
+    )?;
+    msg!("strategy-distribution: paid accrued stacc rake to recipient ATA");
+    Ok(())
 }
 
 pub fn process_instruction(
@@ -1335,33 +1772,7 @@ pub fn process_instruction(
         .map_err(|_| ProgramError::InvalidInstructionData)?;
     match disc {
         psi::discriminator::INIT_MARKET => {
-            let raw = psi::parse_instruction::<Vec<u8>>(disc, instruction_data)
-                .ok_or(DistributionError::BadInitData)?;
-            let params = DistributionInitParams::try_from_slice(&raw)
-                .map_err(|_| DistributionError::BadInitData)?;
-            params.validate()?;
-            if accounts.len() < init_accounts::LEN {
-                return Err(ProgramError::NotEnoughAccountKeys);
-            }
-            let (expected, _bump) = market_pda(program_id, &params)?;
-            let state_account = &accounts[init_accounts::MARKET_STATE];
-            if state_account.key != &expected {
-                return Err(DistributionError::InvalidMarketState.into());
-            }
-            let signer = pipeline_market_signer(program_id, state_account.key);
-            if accounts[init_accounts::MARKET_SIGNER].key != &signer {
-                return Err(DistributionError::InvalidMarketSigner.into());
-            }
-            let state = DistributionMarketState::new(signer.to_bytes(), params)?;
-            let encoded =
-                borsh::to_vec(&state).map_err(|_| DistributionError::BadInitData)?;
-            let mut destination = state_account.try_borrow_mut_data()?;
-            if destination.len() < encoded.len() {
-                return Err(ProgramError::AccountDataTooSmall);
-            }
-            destination[..encoded.len()].copy_from_slice(&encoded);
-            msg!("strategy-distribution: initialized distribution market");
-            Ok(())
+            process_init_market(program_id, accounts, instruction_data)
         }
         psi::discriminator::MARKET_INFO => {
             if accounts.len() < info_accounts::LEN {
@@ -1409,8 +1820,8 @@ pub fn process_instruction(
                 ],
                 complete: true,
             };
-            let encoded =
-                borsh::to_vec(&resolved).map_err(|_| DistributionError::BadTradeRequest)?;
+            let encoded = borsh::to_vec(&resolved)
+                .map_err(|_| DistributionError::BadTradeRequest)?;
             set_return_data(&encoded);
             Ok(())
         }
@@ -1435,75 +1846,17 @@ pub fn process_instruction(
                 amount_in: request.amount,
                 amount_out: quote.amount_out,
             };
-            let encoded =
-                borsh::to_vec(&result).map_err(|_| DistributionError::BadTradeRequest)?;
+            let encoded = borsh::to_vec(&result)
+                .map_err(|_| DistributionError::BadTradeRequest)?;
             set_return_data(&encoded);
             Ok(())
         }
         psi::discriminator::SWAP => {
             let request = psi::parse_instruction::<SwapRequest>(disc, instruction_data)
                 .ok_or(DistributionError::BadTradeRequest)?;
-            if request.trade.mode != TradeMode::ExactIn {
-                return Err(DistributionError::ExactOutUnsupported.into());
-            }
-            if accounts.len() < trade_accounts::LEN {
-                return Err(ProgramError::NotEnoughAccountKeys);
-            }
-            let mut state =
-                load_market(&accounts[trade_accounts::MARKET_STATE], program_id)?;
-            let signer = &accounts[trade_accounts::MARKET_SIGNER];
-            if !signer.is_signer || signer.key.to_bytes() != state.market_signer {
-                return Err(DistributionError::InvalidMarketSigner.into());
-            }
-            let expected_hook = validate_domain_hook(
-                &state.params.identity_pubkey,
-                &state.params.identity_onion,
-                &state.params.domain_label,
-            )?;
-            if expected_hook != state.identity_hook_digest {
-                return Err(DistributionError::InvalidDomainHook.into());
-            }
-            let credited = psi::credited_input(request.trade.amount, 0, request.amount_sent);
-            let quote = quote_distribution_swap(
-                &state,
-                request.trade.input_index,
-                request.trade.output_index,
-                credited,
-                &request.trade.extra,
-            )?;
-            if quote.amount_out < request.min_amount_out {
-                return Err(DistributionError::SlippageExceeded.into());
-            }
-            if state.fees_accrued.len() != quote.fee_splits.len() {
-                return Err(DistributionError::InvalidMarketState.into());
-            }
-            for (accrued, split) in state.fees_accrued.iter_mut().zip(quote.fee_splits.iter()) {
-                *accrued = accrued
-                    .checked_add(*split)
-                    .ok_or(DistributionError::ArithmeticOverflow)?;
-            }
-            state.volume_in = state
-                .volume_in
-                .checked_add(credited)
-                .ok_or(DistributionError::ArithmeticOverflow)?;
-            state.volume_out = state
-                .volume_out
-                .checked_add(quote.amount_out)
-                .ok_or(DistributionError::ArithmeticOverflow)?;
-            state.swaps = state
-                .swaps
-                .checked_add(1)
-                .ok_or(DistributionError::ArithmeticOverflow)?;
-            let encoded =
-                borsh::to_vec(&state).map_err(|_| DistributionError::InvalidMarketState)?;
-            let mut destination = accounts[trade_accounts::MARKET_STATE].try_borrow_mut_data()?;
-            if destination.len() < encoded.len() {
-                return Err(ProgramError::AccountDataTooSmall);
-            }
-            destination[..encoded.len()].copy_from_slice(&encoded);
-            msg!("strategy-distribution: swap settled with conserved Nash fee split");
-            Ok(())
+            execute_swap(program_id, accounts, &request)
         }
+        settlement::CLAIM_STACC_RAKE_DISC => process_claim_stacc_rake(program_id, accounts),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -1953,6 +2306,61 @@ mod tests {
         );
     }
 
+    use solana_sysvar::clock::Clock;
+    use solana_sysvar::program_stubs::{set_syscall_stubs, SyscallStubs};
+    use std::sync::OnceLock;
+
+    const TEST_TIMESTAMP: i64 = 1_000_000;
+
+    struct TestSyscallStubs;
+
+    impl SyscallStubs for TestSyscallStubs {
+        fn sol_get_rent_sysvar(&self, var_addr: *mut u8) -> u64 {
+            let rent = Rent::default();
+            // SAFETY: the runtime passes a pointer to a writable, aligned Rent buffer.
+            unsafe {
+                (var_addr as *mut Rent).write(rent);
+            }
+            0
+        }
+
+        fn sol_get_clock_sysvar(&self, var_addr: *mut u8) -> u64 {
+            let mut clock = Clock::default();
+            clock.unix_timestamp = TEST_TIMESTAMP;
+            // SAFETY: the runtime passes a pointer to a writable, aligned Clock buffer.
+            unsafe {
+                (var_addr as *mut Clock).write(clock);
+            }
+            0
+        }
+    }
+
+    fn ensure_syscall_stubs() {
+        static INIT: OnceLock<()> = OnceLock::new();
+        INIT.get_or_init(|| {
+            let _ = set_syscall_stubs(Box::new(TestSyscallStubs));
+        });
+    }
+
+    fn token_account_data(mint: [u8; 32], owner: [u8; 32], amount: u64) -> Vec<u8> {
+        let mut data = vec![0u8; settlement::TOKEN_ACCOUNT_MIN_LEN];
+        data[0..32].copy_from_slice(&mint);
+        data[32..64].copy_from_slice(&owner);
+        data[64..72].copy_from_slice(&amount.to_le_bytes());
+        data
+    }
+
+    fn mint_data(decimals: u8) -> Vec<u8> {
+        let mut data = vec![0u8; settlement::MINT_MIN_LEN];
+        data[settlement::MINT_DECIMALS_OFFSET] = decimals;
+        data
+    }
+
+    fn decode_state(data: &[u8]) -> DistributionMarketState {
+        let mut slice: &[u8] = data;
+        DistributionMarketState::deserialize(&mut slice).expect("state decode")
+    }
+
     fn run_instruction(
         keys: &[Pubkey],
         owners: &[Pubkey],
@@ -2000,46 +2408,247 @@ mod tests {
         }
     }
 
+    fn init_fixture(
+        program_id: &Pubkey,
+        params: &DistributionInitParams,
+        vault_a_amount: u64,
+        vault_b_amount: u64,
+        vault_a_authority: [u8; 32],
+    ) -> (
+        Pubkey,
+        Pubkey,
+        Vec<Pubkey>,
+        Vec<Pubkey>,
+        Vec<bool>,
+        Vec<bool>,
+        Vec<Vec<u8>>,
+    ) {
+        let (state_key, _bump) = market_pda(program_id, params).expect("market pda");
+        let market_signer = pipeline_market_signer(program_id, &state_key);
+        let system_program = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
+        let payer = Pubkey::new_from_array([40u8; 32]);
+        let vault_a = Pubkey::new_from_array(params.vault_a);
+        let vault_b = Pubkey::new_from_array(params.vault_b);
+        let keys = vec![market_signer, state_key, payer, system_program, vault_a, vault_b];
+        let owners = vec![system_program; 6];
+        let is_signer = vec![true, false, true, false, false, false];
+        let is_writable = vec![false, true, true, false, true, true];
+        let data = vec![
+            vec![],
+            vec![0u8; 4_096],
+            vec![],
+            vec![],
+            token_account_data(params.mint_a, vault_a_authority, vault_a_amount),
+            token_account_data(params.mint_b, state_key.to_bytes(), vault_b_amount),
+        ];
+        (state_key, market_signer, keys, owners, is_signer, is_writable, data)
+    }
+
     #[test]
-    fn five_pipeline_instructions_init_info_resolve_quote_swap() {
-        let program_id = Pubkey::new_from_array([42u8; 32]);
+    fn init_market_creates_pda_and_validates_pda_owned_vaults() {
+        ensure_syscall_stubs();
+        let program_id = Pubkey::new_from_array([7u8; 32]);
         let params = sample_params();
-        let (state_key, _) = market_pda(&program_id, &params).expect("market pda");
-        let signer_key = pipeline_market_signer(&program_id, &state_key);
-        let system_key = Pubkey::new_from_array([0u8; 32]);
-        let payer_key = Pubkey::new_from_array([5u8; 32]);
-        let raw_params = borsh::to_vec(&params).expect("params bytes");
-        let init_data = psi::instruction_data(psi::discriminator::INIT_MARKET, &raw_params);
-        let keys = vec![signer_key, state_key, payer_key, system_key];
-        let owners = vec![system_key, program_id, system_key, system_key];
-        let signers = vec![true, false, false, false];
-        let writable = vec![false, true, true, false];
-        let data = vec![vec![], vec![0u8; 4_096], vec![], vec![]];
+        let (_state_key, market_signer, keys, owners, is_signer, is_writable, data) =
+            init_fixture(&program_id, &params, 500_000, 5_000_000, {
+                let (state_key, _) = market_pda(&program_id, &params).expect("market pda");
+                state_key.to_bytes()
+            });
+        let raw_params = borsh::to_vec(&params).expect("encode params");
+        let ix = psi::instruction_data(psi::discriminator::INIT_MARKET, &raw_params);
         let (result, out) = run_instruction(
             &keys,
             &owners,
-            &signers,
-            &writable,
+            &is_signer,
+            &is_writable,
             &data,
             &program_id,
-            &init_data,
+            &ix,
         );
         assert_eq!(result, Ok(()));
-        let mut state_slice = out[1].as_slice();
-        let state = DistributionMarketState::deserialize(&mut state_slice).expect("state");
+        let state = decode_state(&out[init_accounts::MARKET_STATE]);
         assert_eq!(state.magic, MARKET_MAGIC);
-        assert_eq!(state.market_signer, signer_key.to_bytes());
+        assert_eq!(state.market_signer, market_signer.to_bytes());
         assert_eq!(state.params, params);
         assert_eq!(state.distribution.current_round, 1);
         assert_eq!(state.distribution.claims_bitmap.len(), 1);
         assert_eq!(state.nash_table.entries.len(), 3);
         assert_eq!(state.fees_accrued, vec![0, 0, 0]);
+        assert_eq!(state.reserve_a, 500_000);
+        assert_eq!(state.reserve_b, 5_000_000);
+        assert_eq!(state.rake_a, settlement::RakeLedger::default());
+        assert_eq!(state.rake_b, settlement::RakeLedger::default());
 
-        let state_data = out[1].clone();
-        let info_data = psi::instruction_data(
-            psi::discriminator::MARKET_INFO,
-            &Vec::<u8>::new(),
+        // A vault whose token authority is not the market_state PDA is rejected.
+        let (_, _, bad_keys, bad_owners, bad_signer, bad_writable, bad_data) =
+            init_fixture(&program_id, &params, 500_000, 5_000_000, [99u8; 32]);
+        let (bad_result, _) = run_instruction(
+            &bad_keys,
+            &bad_owners,
+            &bad_signer,
+            &bad_writable,
+            &bad_data,
+            &program_id,
+            &ix,
         );
+        assert_eq!(
+            bad_result,
+            Err(DistributionError::InvalidMarketState.into())
+        );
+    }
+
+    fn swap_accounts(
+        program_id: &Pubkey,
+        params: &DistributionInitParams,
+        state_key: Pubkey,
+        market_signer: Pubkey,
+        state_bytes: Vec<u8>,
+        input_index: u8,
+        output_index: u8,
+        input_vault_balance: u64,
+        output_vault_balance: u64,
+    ) -> (
+        Vec<Pubkey>,
+        Vec<Pubkey>,
+        Vec<bool>,
+        Vec<bool>,
+        Vec<u64>,
+        Vec<Vec<u8>>,
+    ) {
+        let system_program = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
+        let token_program = Pubkey::new_from_array([6u8; 32]);
+        let mint_a = Pubkey::new_from_array(params.mint_a);
+        let mint_b = Pubkey::new_from_array(params.mint_b);
+        let vault_a = Pubkey::new_from_array(params.vault_a);
+        let vault_b = Pubkey::new_from_array(params.vault_b);
+        let (input_vault, output_vault, input_mint, output_mint) =
+            match (input_index, output_index) {
+                (0, 1) => (vault_a, vault_b, mint_a, mint_b),
+                (1, 0) => (vault_b, vault_a, mint_b, mint_a),
+                _ => (vault_a, vault_b, mint_a, mint_b),
+            };
+        let trader = Pubkey::new_from_array([50u8; 32]);
+        let trader_input = Pubkey::new_from_array([51u8; 32]);
+        let trader_output = Pubkey::new_from_array([52u8; 32]);
+        let hook_program = Pubkey::new_from_array([60u8; 32]);
+        let keys = vec![
+            market_signer,
+            state_key,
+            trader,
+            trader_input,
+            trader_output,
+            input_vault,
+            input_mint,
+            output_mint,
+            token_program,
+            token_program,
+            output_vault,
+            hook_program,
+        ];
+        let mut owners = vec![system_program; 12];
+        owners[trade_accounts::MARKET_STATE] = *program_id;
+        let mut is_signer = vec![false; 12];
+        is_signer[trade_accounts::MARKET_SIGNER] = true;
+        let mut is_writable = vec![false; 12];
+        is_writable[trade_accounts::MARKET_STATE] = true;
+        is_writable[trade_accounts::TRADER_INPUT] = true;
+        is_writable[trade_accounts::TRADER_OUTPUT] = true;
+        is_writable[trade_accounts::INPUT_VAULT] = true;
+        is_writable[trade_accounts::LEN] = true;
+        let lamports = vec![1_000_000_000u64; 12];
+        let in_mint_bytes = if input_index == 0 {
+            params.mint_a
+        } else {
+            params.mint_b
+        };
+        let out_mint_bytes = if output_index == 0 {
+            params.mint_a
+        } else {
+            params.mint_b
+        };
+        let data = vec![
+            vec![],
+            state_bytes,
+            vec![],
+            vec![],
+            token_account_data(out_mint_bytes, [0u8; 32], 0),
+            token_account_data(in_mint_bytes, state_key.to_bytes(), input_vault_balance),
+            vec![],
+            mint_data(6),
+            vec![],
+            vec![],
+            token_account_data(out_mint_bytes, state_key.to_bytes(), output_vault_balance),
+            vec![],
+        ];
+        (keys, owners, is_signer, is_writable, lamports, data)
+    }
+
+    fn swap_request(input_index: u8, output_index: u8, amount_sent: u64, extra: Vec<u8>) -> SwapRequest {
+        SwapRequest {
+            trade: TradeRequest {
+                mode: TradeMode::ExactIn,
+                input_index,
+                output_index,
+                amount: amount_sent,
+                trader: Some([8u8; 32]),
+                extra,
+            },
+            amount_sent,
+            min_amount_out: 1,
+        }
+    }
+
+    fn state_for_params(
+        program_id: &Pubkey,
+        params: &DistributionInitParams,
+        reserve_a: u64,
+        reserve_b: u64,
+    ) -> (Pubkey, Pubkey, DistributionMarketState, Vec<u8>) {
+        let (state_key, bump) = market_pda(program_id, params).expect("market pda");
+        let market_signer = pipeline_market_signer(program_id, &state_key);
+        let state = DistributionMarketState::new(
+            market_signer.to_bytes(),
+            bump,
+            params.clone(),
+            reserve_a,
+            reserve_b,
+        )
+        .expect("state new");
+        let state_bytes = borsh::to_vec(&state).expect("encode state");
+        (state_key, market_signer, state, state_bytes)
+    }
+
+    #[test]
+    fn five_pipeline_instructions_init_info_resolve_quote_swap() {
+        ensure_syscall_stubs();
+        let program_id = Pubkey::new_from_array([42u8; 32]);
+        let params = sample_params();
+        let (state_key, bump) = market_pda(&program_id, &params).expect("market pda");
+        let market_signer = pipeline_market_signer(&program_id, &state_key);
+        let (_, _, keys, owners, is_signer, is_writable, data) =
+            init_fixture(&program_id, &params, 500_000, 5_000_000, state_key.to_bytes());
+        let raw_params = borsh::to_vec(&params).expect("params bytes");
+        let init_data = psi::instruction_data(psi::discriminator::INIT_MARKET, &raw_params);
+        let (result, out) = run_instruction(
+            &keys,
+            &owners,
+            &is_signer,
+            &is_writable,
+            &data,
+            &program_id,
+            &init_data,
+        );
+        assert_eq!(result, Ok(()));
+        let state_data = out[init_accounts::MARKET_STATE].clone();
+        let state = decode_state(&state_data);
+        assert_eq!(state.magic, MARKET_MAGIC);
+        assert_eq!(state.market_signer, market_signer.to_bytes());
+        assert_eq!(state.bump, bump);
+        assert_eq!(state.params, params);
+        assert_eq!(state.reserve_a, 500_000);
+        assert_eq!(state.reserve_b, 5_000_000);
+
+        let info_data = psi::instruction_data(psi::discriminator::MARKET_INFO, &Vec::<u8>::new());
         let (info_result, _) = run_instruction(
             &[state_key],
             &[program_id],
@@ -2058,8 +2667,8 @@ mod tests {
         let mut trade_data = Vec::new();
         for index in 0..trade_accounts::LEN {
             if index == trade_accounts::MARKET_SIGNER {
-                trade_keys.push(signer_key);
-                trade_owners.push(system_key);
+                trade_keys.push(market_signer);
+                trade_owners.push(Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID));
                 trade_writable[index] = false;
             } else if index == trade_accounts::MARKET_STATE {
                 trade_keys.push(state_key);
@@ -2067,7 +2676,7 @@ mod tests {
                 trade_writable[index] = true;
             } else {
                 trade_keys.push(Pubkey::new_from_array([60u8 + index as u8; 32]));
-                trade_owners.push(system_key);
+                trade_owners.push(Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID));
             }
             trade_data.push(if index == trade_accounts::MARKET_STATE {
                 state_data.clone()
@@ -2118,57 +2727,79 @@ mod tests {
             &quote_data,
         );
         assert_eq!(quote_result, Ok(()));
+        let pure_quote = quote_distribution_swap(
+            &state,
+            0,
+            1,
+            1_000_000,
+            &[],
+        )
+        .expect("pure quote");
+        assert_eq!(pure_quote.amount_out, 990_000);
 
-        let mut swap_signers = trade_signers.clone();
+        let (swap_keys, swap_owners, mut swap_signers, swap_writable, _, mut swap_data) =
+            swap_accounts(
+                &program_id,
+                &params,
+                state_key,
+                market_signer,
+                state_data.clone(),
+                0,
+                1,
+                1_500_000,
+                5_000_000,
+            );
         swap_signers[trade_accounts::MARKET_SIGNER] = true;
-        let swap_request = SwapRequest {
-            trade: quote_request.clone(),
-            amount_sent: 1_000_000,
-            min_amount_out: 990_000,
-        };
-        let swap_data = psi::instruction_data(psi::discriminator::SWAP, &swap_request);
+        let mut swap_request_data = swap_request(0, 1, 1_000_000, Vec::new());
+        swap_request_data.min_amount_out = 990_000;
+        let swap_data_ix = psi::instruction_data(psi::discriminator::SWAP, &swap_request_data);
         let (swap_result, swap_out) = run_instruction(
-            &trade_keys,
-            &trade_owners,
+            &swap_keys,
+            &swap_owners,
             &swap_signers,
-            &trade_writable,
-            &trade_data,
+            &swap_writable,
+            &mut swap_data,
             &program_id,
-            &swap_data,
+            &swap_data_ix,
         );
         assert_eq!(swap_result, Ok(()));
-        let mut after_slice = swap_out[trade_accounts::MARKET_STATE].as_slice();
-        let after = DistributionMarketState::deserialize(&mut after_slice).expect("after swap");
+        let after = decode_state(&swap_out[trade_accounts::MARKET_STATE]);
+        assert_eq!(after.reserve_a, 1_500_000);
+        assert_eq!(after.reserve_b, 4_010_000);
         assert_eq!(after.volume_in, 1_000_000);
         assert_eq!(after.volume_out, 990_000);
         assert_eq!(after.swaps, 1);
-        assert_eq!(after.fees_accrued.iter().sum::<u64>(), 10_000);
+        assert_eq!(after.fees_accrued, vec![7_000, 2_000, 1_000]);
+        assert_eq!(after.rake_b.accrued_total, 990);
+        assert_eq!(after.rake_b.pending, 990);
+        assert_eq!(after.rake_b.paid_total, 0);
+        assert_eq!(after.rake_b.paid_total + after.rake_b.pending, after.rake_b.accrued_total);
 
         let mut bad_signers = swap_signers.clone();
         bad_signers[trade_accounts::MARKET_SIGNER] = false;
         let (bad_signer, _) = run_instruction(
-            &trade_keys,
-            &trade_owners,
+            &swap_keys,
+            &swap_owners,
             &bad_signers,
-            &trade_writable,
-            &trade_data,
+            &swap_writable,
+            &mut swap_data,
             &program_id,
-            &swap_data,
+            &swap_data_ix,
         );
         assert_eq!(
             error_code(bad_signer),
             Some(DistributionError::InvalidMarketSigner as u32)
         );
 
-        let mut slippage_request = swap_request.clone();
+        let mut slippage_request = swap_request(0, 1, 1_000_000, Vec::new());
         slippage_request.min_amount_out = 990_001;
         let slippage_data = psi::instruction_data(psi::discriminator::SWAP, &slippage_request);
         let (slippage_result, _) = run_instruction(
-            &trade_keys,
-            &trade_owners,
+            &swap_keys,
+            &swap_owners,
             &swap_signers,
-            &trade_writable,
-            &trade_data,
+            &swap_writable,
+            &mut swap_data,
             &program_id,
             &slippage_data,
         );
@@ -2194,6 +2825,161 @@ mod tests {
         assert_eq!(
             process_instruction(&program_id, &[], &[9u8; 8]),
             Err(ProgramError::InvalidInstructionData)
+        );
+    }
+
+    #[test]
+    fn swap_donation_beyond_amount_sent_is_not_credited() {
+        let program_id = Pubkey::new_from_array([7u8; 32]);
+        let params = sample_params();
+        let (state_key, market_signer, _state, state_bytes) =
+            state_for_params(&program_id, &params, 500_000, 5_000_000);
+        // 500_000 reserve + 1_000_000 sent + 777_777 donated directly.
+        let (keys, owners, is_signer, is_writable, _, mut data) = swap_accounts(
+            &program_id,
+            &params,
+            state_key,
+            market_signer,
+            state_bytes,
+            0,
+            1,
+            2_277_777,
+            5_000_000,
+        );
+        let req = swap_request(0, 1, 1_000_000, Vec::new());
+        let ix = psi::instruction_data(psi::discriminator::SWAP, &req);
+        let (result, out) = run_instruction(
+            &keys,
+            &owners,
+            &is_signer,
+            &is_writable,
+            &mut data,
+            &program_id,
+            &ix,
+        );
+        assert_eq!(result, Ok(()));
+        let state = decode_state(&out[trade_accounts::MARKET_STATE]);
+        assert_eq!(state.volume_in, 1_000_000);
+        assert_eq!(state.reserve_a, 1_500_000);
+        assert_eq!(state.reserve_b, 4_010_000);
+        assert_eq!(state.fees_accrued, vec![7_000, 2_000, 1_000]);
+        assert_eq!(state.rake_b.pending, 990);
+    }
+
+    #[test]
+    fn reverse_direction_accrues_mint_a_rake_and_updates_reserves() {
+        let program_id = Pubkey::new_from_array([7u8; 32]);
+        let params = sample_params();
+        let (state_key, market_signer, _state, state_bytes) =
+            state_for_params(&program_id, &params, 5_000_000, 500_000);
+        let (keys, owners, is_signer, is_writable, _, mut data) = swap_accounts(
+            &program_id,
+            &params,
+            state_key,
+            market_signer,
+            state_bytes,
+            1,
+            0,
+            1_500_000,
+            5_000_000,
+        );
+        let req = swap_request(1, 0, 1_000_000, Vec::new());
+        let ix = psi::instruction_data(psi::discriminator::SWAP, &req);
+        let (result, out) = run_instruction(
+            &keys,
+            &owners,
+            &is_signer,
+            &is_writable,
+            &mut data,
+            &program_id,
+            &ix,
+        );
+        assert_eq!(result, Ok(()));
+        let state = decode_state(&out[trade_accounts::MARKET_STATE]);
+        assert_eq!(state.reserve_b, 1_500_000);
+        assert_eq!(state.reserve_a, 4_010_000);
+        assert_eq!(state.rake_a.accrued_total, 990);
+        assert_eq!(state.rake_a.pending, 990);
+        assert_eq!(state.rake_b, settlement::RakeLedger::default());
+    }
+
+    #[test]
+    fn claim_stacc_rake_pays_accrued_rake_to_recipient_ata_with_cei() {
+        let program_id = Pubkey::new_from_array([7u8; 32]);
+        let params = sample_params();
+        let (state_key, market_signer, mut state, _) =
+            state_for_params(&program_id, &params, 1_500_000, 4_010_000);
+        state.rake_b = settlement::RakeLedger {
+            accrued_total: 990,
+            paid_total: 0,
+            pending: 990,
+        };
+        let state_bytes = borsh::to_vec(&state).expect("encode state");
+        let token_program = Pubkey::new_from_array([6u8; 32]);
+        let mint_b = Pubkey::new_from_array(params.mint_b);
+        let vault_b = Pubkey::new_from_array(params.vault_b);
+        let (rake_ata_key, _) = Pubkey::find_program_address(
+            &[
+                STACC_FEE_RECIPIENT.as_ref(),
+                token_program.as_ref(),
+                mint_b.as_ref(),
+            ],
+            &ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+        let keys = vec![state_key, vault_b, rake_ata_key, mint_b, token_program];
+        let owners = vec![program_id, token_program, token_program, token_program, program_id];
+        let is_signer = vec![false; 5];
+        let is_writable = vec![true, true, true, false, false];
+        let mut data = vec![
+            state_bytes,
+            token_account_data(params.mint_b, state_key.to_bytes(), 4_010_990),
+            token_account_data(params.mint_b, STACC_FEE_RECIPIENT.to_bytes(), 0),
+            mint_data(6),
+            vec![],
+        ];
+        let ix = settlement::CLAIM_STACC_RAKE_DISC.to_vec();
+        let (result, out) = run_instruction(
+            &keys,
+            &owners,
+            &is_signer,
+            &is_writable,
+            &mut data,
+            &program_id,
+            &ix,
+        );
+        assert_eq!(result, Ok(()));
+        let after = decode_state(&out[claim_accounts::MARKET_STATE]);
+        assert_eq!(after.rake_b.pending, 0);
+        assert_eq!(after.rake_b.paid_total, 990);
+        assert_eq!(after.rake_b.accrued_total, 990);
+        assert_eq!(
+            after.rake_b.paid_total + after.rake_b.pending,
+            after.rake_b.accrued_total
+        );
+        assert_eq!(after.reserve_b, 4_010_000);
+        assert_eq!(after.rake_a, settlement::RakeLedger::default());
+        assert_eq!(after.market_signer, market_signer.to_bytes());
+
+        // A non-ATA destination or recipient-owned mismatch is rejected.
+        let mut bad_data = vec![
+            borsh::to_vec(&state).expect("encode state"),
+            token_account_data(params.mint_b, state_key.to_bytes(), 4_010_990),
+            token_account_data(params.mint_b, [77u8; 32], 0),
+            mint_data(6),
+            vec![],
+        ];
+        let (bad_result, _) = run_instruction(
+            &keys,
+            &owners,
+            &is_signer,
+            &is_writable,
+            &mut bad_data,
+            &program_id,
+            &ix,
+        );
+        assert_eq!(
+            bad_result,
+            Err(DistributionError::InvalidMarketState.into())
         );
     }
 }
