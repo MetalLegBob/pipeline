@@ -1,0 +1,25 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "SexiCurves Multi-Rung CLMM/DLMM Ladder",
+  "slug": "strategy-sexicurves",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "mainnet_references": {
+    "sexicurves_program": "EnbEwqDBTaUPNAfncLM7b1R9mxod1CmLp4ULNxFoNF1Q"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "Power-law family P(s) = P0 * (1 - s/V)^(-n) for n in 2..=9 (n=2 is exact pump.fun)",
+    "Multi-rung Orca Whirlpool / Raydium CLMM / Meteora DLMM liquidity placement",
+    "Dead-gap protection across adjacent rung transitions"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
