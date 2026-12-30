@@ -1541,9 +1541,11 @@ pub fn process_instruction(
                 state.global_ratchet.last_slot,
                 override_route,
             )?;
+            // Rule 1: pipeline_quote returns exact post-rake net, matching pipeline_swap.
+            let (amount_out, _rake) = stacc_rake::split_stacc_rake(quote.amount_out);
             let result = QuoteResult {
                 amount_in: request.amount,
-                amount_out: quote.amount_out,
+                amount_out,
             };
             let encoded =
                 borsh::to_vec(&result).map_err(|_| NxnError::BadTradeRequest)?;
