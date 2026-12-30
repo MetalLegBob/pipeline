@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pipeline.local/schemas/orca-stacc-config.v1.json",
+  "title": "stacc-controlled Orca WhirlpoolsConfig and Pipeline registration manifest",
+  "description": "Configuration schema for dry-run generation of WhirlpoolsConfig setup instructions and Pipeline market registration manifests. Zero private keys are permitted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "cluster",
+    "whirlpool_program_id",
+    "pipeline_program_id",
+    "strategy_program_id",
+    "config",
+    "fee_tiers",
+    "pools"
+  ],
+  "properties": {
+    "schema": {
+      "const": "orca-stacc-config/1"
+    },
+    "cluster": {
+      "type": "string",
+      "enum": ["mainnet-beta", "devnet", "localnet"]
+    },
+    "whirlpool_program_id": { "$ref": "#/$defs/pubkey" },
+    "pipeline_program_id": { "$ref": "#/$defs/pubkey" },
+    "strategy_program_id": { "$ref": "#/$defs/pubkey" },
+    "funder": { "$ref": "#/$defs/pubkey" },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "address",
+        "fee_authority",
+        "collect_protocol_fees_authority",
+        "reward_emissions_super_authority",
+        "default_protocol_fee_rate",
+        "enable_config_extension"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["canonical-admin-delegated", "custom-program-fork"]
+        },
+        "address": { "$ref": "#/$defs/pubkey" },
+        "fee_authority": { "$ref": "#/$defs/pubkey" },
+        "collect_protocol_fees_authority": { "$ref": "#/$defs/pubkey" },
+        "reward_emissions_super_authority": { "$ref": "#/$defs/pubkey" },
+        "default_protocol_fee_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2500
+        },
+        "enable_config_extension": { "type": "boolean" },
+        "token_badge_authority": { "$ref": "#/$defs/pubkey" },
+        "access_guard": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pubkey" }]
+        }
+      }
+    },
+    "fee_tiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tick_spacing", "default_fee_rate"],
+        "properties": {
+          "tick_spacing": { "type": "integer", "minimum": 1, "maximum": 32768 },
+          "default_fee_rate": { "type": "integer", "minimum": 0, "maximum": 60000 },
+          "label": { "type": "string", "maxLength": 64 }
+        }
+      }
+    },
+    "token_badges": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/pubkey" }
+    },
+    "pools": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "adapter_mode",
+          "whirlpool_program_id",
+          "whirlpools_config",
+          "mint_a",
+          "mint_b",
+          "token_program_a",
+          "token_program_b",
+          "tick_spacing",
+          "initial_sqrt_price_x64"
+        ],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "adapter_mode": { "type": "string", "enum": ["canonical", "pinned-config"] },
+          "whirlpool_address": { "$ref": "#/$defs/pubkey" },
+          "whirlpool_program_id": { "$ref": "#/$defs/pubkey" },
+          "whirlpools_config": { "$ref": "#/$defs/pubkey" },
+          "mint_a": { "$ref": "#/$defs/pubkey" },
+          "mint_b": { "$ref": "#/$defs/pubkey" },
+          "token_program_a": { "$ref": "#/$defs/pubkey" },
+          "token_program_b": { "$ref": "#/$defs/pubkey" },
+          "tick_spacing": { "type": "integer", "minimum": 1, "maximum": 32768 },
+          "min_tick_spacing": { "type": "integer", "minimum": 1, "maximum": 32768 },
+          "max_tick_spacing": { "type": "integer", "minimum": 1, "maximum": 32768 },
+          "max_fee_rate": { "type": "integer", "minimum": 0, "maximum": 60000 },
+          "max_protocol_fee_rate": { "type": "integer", "minimum": 0, "maximum": 2500 },
+          "expected_reward_authority": {
+            "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pubkey" }]
+          },
+          "access_guard": {
+            "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pubkey" }]
+          },
+          "initial_sqrt_price_x64": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "override_fee_rate": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pubkey": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 44,
+      "pattern": "^[1-9A-HJ-NP-Za-km-z]+$"
+    }
+  }
+}
