@@ -12,13 +12,14 @@ chart sites integrate Pipeline once and see every new market without per-market 
   taken in SOL, whichever way the trade goes; a strategy can name another mint, and otherwise
   it comes from the input. Every hop of a multi-hop route pays it. Front-ends can add their
   own fee, at a rate the trader signs.
-- **Open listing:** registering a strategy program costs a one-time SOL fee (0.01 SOL on
-  devnet). There is no whitelist and no approval step. Markets are free to create.
+- **Open listing:** registering a strategy program costs a one-time SOL fee (0.1 SOL on
+  mainnet, 0.01 SOL on devnet). There is no whitelist and no approval step. Markets are free to create.
 - **The trader is protected by the router**, not by trusting strategies: the trader never
   signs for the strategy, never pays more than their input plus the stated fees, and gets
   at least their minimum output or the swap fails.
 
-> **Status: live on devnet.** Not on mainnet yet. The router's maths is formally verified
+> **Status: live on devnet, and in early testing on mainnet.** The router is at the same address
+> on both, and is still upgradeable. Its maths is formally verified
 > ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)) and it has been security-audited
 > ([`docs/SECURITY-AUDIT.md`](docs/SECURITY-AUDIT.md)) with automated auditors; no outside firm
 > has audited it by hand.
@@ -30,7 +31,7 @@ chart sites integrate Pipeline once and see every new market without per-market 
 | | Address |
 |---|---|
 | Router | [`PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34`](https://orbmarkets.io/address/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34/history?cluster=devnet) |
-| Hosted API | <https://pipeline-devnet.up.railway.app> ([`docs/API.md`](docs/API.md)) |
+| Hosted API | <https://pipeline-devnet.up.railway.app> ([`docs/API.md`](docs/API.md)). For mainnet, use <https://api.pipelinesol.com> |
 | Example strategy (constant product) | [`yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx`](https://orbmarkets.io/address/yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx/history?cluster=devnet) |
 
 [`docs/DEVNET.md`](docs/DEVNET.md) gets you from nothing to a swap through the router on

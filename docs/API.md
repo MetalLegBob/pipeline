@@ -10,7 +10,12 @@ The Pipeline API is a hosted back end for desks, terminals, bots and chart sites
 
 It holds no keys or funds, and everything it serves can be rebuilt from the chain. Everything here can also be done directly with the TypeScript SDK or the Rust crates.
 
-**Hosted devnet API:** <https://pipeline-devnet.up.railway.app>
+| Cluster | Hosted API |
+|---|---|
+| Mainnet (early testing) | <https://api.pipelinesol.com> |
+| Devnet | <https://pipeline-devnet.up.railway.app> |
+
+Both serve the same endpoints. `GET /` returns the `cluster` you are talking to.
 
 There are no API keys. Limits are per IP:
 

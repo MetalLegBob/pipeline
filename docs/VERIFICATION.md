@@ -72,7 +72,7 @@ Two things keep the bytes stable:
 Local builds on macOS are reproducible among themselves but differ from Linux builds, so
 the Docker build is the reference.
 
-On mainnet the router will be deployed from this Docker build, and its upgrade authority
+The mainnet router was deployed from this Docker build, and its upgrade authority
 will publish a verification record so [OtterSec's verified builds](https://verify.osec.io)
 can confirm it independently. OtterSec covers mainnet only; on devnet, compare the hashes
 yourself as above.
