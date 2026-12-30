@@ -1,0 +1,34 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Token-Wrap++ / OnlyKings / Brickr / SOLs4Rent",
+  "slug": "strategy-token-wrap",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "token_wrap_program": "TwRapQCDhWkZRrDaHfZGuHxkZ91gHDRkyuzNqeU5MgR",
+    "we_all_eat_wrap_fork": "BDFzgK2BjLoZbV6SEewxQyf9eaXyvqKo4JPMsSybsmMs",
+    "isotope_launch_program": "LNCHrLBqZpUmvvB7Nn5VZbdD5mW9WVWdU1Hs2k9bKqm",
+    "isotope_ve_program": "VEEgcPaDDxbc3WBCTfkMLUxrhUzaiofJxw3Gh2RjFFT",
+    "rent_float_dev_recipient": "WzMaL78srutrF6CsxEkWuhMaDF5HZA6jNRaEPengqpb",
+    "token_wrap_pr": "https://github.com/solana-program/token-wrap/pull/694"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "underlying_index_0",
+  "features": [
+    "token-wrap++ / we-all-eat-wrap PR #694 deflationary share pricing (escrow / supply)",
+    "Token-2022 TransferFeeConfig net-delta adjustment and hail-mary amount-commitment PDA helper",
+    "OnlyKingsDotFun isotope-launch 3-way split and isotope-ve collection fee divisor (1 ppm floor)",
+    "Brickr composable tranche wrapper with holder-protective floor rounding",
+    "SOLs4Rent rent-float atomic 99%/1% execution market math and rent-floor checks"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 1,
+    "percent": "0.01%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
