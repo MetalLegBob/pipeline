@@ -1,0 +1,29 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Real World Gacha + cc-vrf 128-Root Ring",
+  "slug": "strategy-gacha-vrf",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "real_world_gacha_program": "DwSZhGWAdrAp3Tu7FDpXnainQKpXkW5bozG681gAXpL5",
+    "real_world_gacha_lookup_table": "Dz4J7eyMDNMjGWSHrs8SKz9zUzf3HFokRKNUx3vYkXsR",
+    "cc_vrf_program": "ccvrfu3fSpbnPLiUqdWAt85Zn9nq96ekwGTbHqGtdgQ"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "RFC 9381 ECVRF-EDWARDS25519-SHA512-TAI VrfRootRing (7,352 bytes, 128-root ring) validation",
+    "Zero-fee domain-separated SHA-256 draw expansion per committed Merkle root",
+    "Conserved pot_fee_bps + creator_fee_bps split (capped at 500 bps each)"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
