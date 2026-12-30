@@ -1,0 +1,31 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "LP Gobbler + lp-zap Atomic Composer",
+  "slug": "strategy-gobbler",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "mainnet_references": {
+    "lp_zap_program": "9D2CVzKrvB8MYXZhZzRS3a7BdDBbdzVKqFd82QnVVzjA",
+    "lp_zap_fee_recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "lping_fun": "https://lping.fun",
+    "autobahn_router": "https://github.com/staccDOTsol/autobahn",
+    "orca_configs_count": 384,
+    "orca_pools_count": 1832
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "output_in_kind",
+  "features": [
+    "Stateless watched-balance delta patching (lp-zap 1 bp per hop)",
+    "8-venue AMM migration registry (Orca, Raydium CLMM/CPMM/v4, Meteora DLMM/DAMM v1/v2, PumpSwap)",
+    "Tick/bin bound preservation rounding verification",
+    "Zero intermediary custody and explicit retry-open reconciliation"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 1,
+    "percent": "0.01%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
