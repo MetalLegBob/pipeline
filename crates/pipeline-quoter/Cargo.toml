@@ -1,6 +1,6 @@
 [package]
 name = "pipeline-quoter"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Quotes any Pipeline strategy by running its on-chain code in an embedded Solana VM"
