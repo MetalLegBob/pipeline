@@ -29,9 +29,11 @@ use pipeline_strategy_interface::{
 };
 use sha2::{Digest, Sha256};
 use solana_account_info::AccountInfo;
-use solana_cpi::set_return_data;
+use solana_cpi::{invoke_signed, set_return_data};
+use solana_msg::msg;
 use solana_program_error::{ProgramError, ProgramResult};
 use solana_pubkey::Pubkey;
+use solana_sysvar::{rent::Rent, Sysvar};
 
 #[cfg(not(feature = "no-entrypoint"))]
 use solana_program_entrypoint::entrypoint;
@@ -47,6 +49,39 @@ pub const CLOCK_SYSVAR_ID: &str = "SysvarC1ock11111111111111111111111111111111";
 
 pub const MARKET_MAGIC: [u8; 8] = *b"CAPTHOOK";
 pub const MARKET_SEED: &[u8] = b"captain-hook-market";
+
+/// Verified `@staccoverflow` mainnet fee recipient wallet.
+pub const STACC_FEE_RECIPIENT: Pubkey =
+    Pubkey::from_str_const(stacc_rake::STACC_FEE_RECIPIENT);
+/// Associated Token Account program (`ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL`).
+pub const ASSOCIATED_TOKEN_PROGRAM_ID: Pubkey =
+    Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
+/// Fixed accounts passed after `pipeline_init_market`'s fixed accounts.
+pub mod init_strategy_accounts {
+    /// Writable quote vault, owned (token authority) by the `market_state` PDA.
+    pub const QUOTE_VAULT: usize = pipeline_strategy_interface::init_accounts::LEN;
+    /// Writable token vault, owned (token authority) by the `market_state` PDA.
+    pub const TOKEN_VAULT: usize = pipeline_strategy_interface::init_accounts::LEN + 1;
+    /// Alias for the token vault slot.
+    pub const KEY_VAULT: usize = TOKEN_VAULT;
+    pub const LEN: usize = pipeline_strategy_interface::init_accounts::LEN + 2;
+}
+
+/// Accounts of the direct `claim_stacc_rake` instruction. Trailing accounts are forwarded
+/// verbatim to `transfer_checked` as transfer-hook accounts.
+pub mod claim_accounts {
+    pub const MARKET_STATE: usize = 0;
+    pub const TOKEN_VAULT: usize = 1;
+    /// Alias for the token vault slot.
+    pub const KEY_VAULT: usize = TOKEN_VAULT;
+    pub const RAKE_ATA: usize = 2;
+    pub const TOKEN_MINT: usize = 3;
+    /// Alias for the token mint slot.
+    pub const KEY_MINT: usize = TOKEN_MINT;
+    pub const TOKEN_PROGRAM: usize = 4;
+    pub const LEN: usize = 5;
+}
 
 /// Extra action tags passed in `TradeRequest.extra`.
 ///
@@ -208,6 +243,9 @@ pub struct HookAuction {
 pub struct CaptainHookMarketState {
     pub magic: [u8; 8],
     pub market_signer: [u8; 32],
+    /// Canonical bump for `[MARKET_SEED, digest(params)]`, letting the state PDA sign
+    /// token transfers out of its vaults.
+    pub bump: u8,
     pub params: CaptainHookInitParams,
     pub reserve_quote: u64,
     pub reserve_token: u64,
@@ -215,6 +253,8 @@ pub struct CaptainHookMarketState {
     pub total_hook_tax_token: u64,
     pub swap_count: u64,
     pub auction: HookAuction,
+    /// Conserved transparent stacc rake ledger, denominated in token tokens.
+    pub rake: settlement::RakeLedger,
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -568,6 +608,34 @@ fn pipeline_market_signer(strategy_program: &Pubkey, market_state: &Pubkey) -> P
     .0
 }
 
+fn market_seed_bytes<'a>(digest: &'a [u8; 32], bump: &'a [u8; 1]) -> [&'a [u8]; 3] {
+    [MARKET_SEED, digest, bump]
+}
+
+/// Validates that `account` is the expected token account, holds `expected_mint`, and is
+/// owned by `authority` (the `market_state` PDA owns both strategy vaults).
+fn validate_vault(
+    account: &AccountInfo,
+    expected_key: &[u8; 32],
+    expected_mint: &[u8; 32],
+    authority: &[u8; 32],
+) -> ProgramResult {
+    if account.key.to_bytes() != *expected_key {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    let data = account.try_borrow_data()?;
+    if data.len() < settlement::TOKEN_ACCOUNT_MIN_LEN {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    if settlement::read_token_mint(&data)? != *expected_mint {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    if settlement::read_token_owner(&data)? != *authority {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    Ok(())
+}
+
 fn load_market(
     account: &AccountInfo,
     program_id: &Pubkey,
@@ -579,15 +647,13 @@ fn load_market(
     if data.len() < 8 || data[..8] != MARKET_MAGIC {
         return Err(CaptainHookError::InvalidMarketState.into());
     }
-    let state = CaptainHookMarketState::try_from_slice(&data)
+    let mut slice: &[u8] = &data;
+    let state = CaptainHookMarketState::deserialize(&mut slice)
         .map_err(|_| ProgramError::from(CaptainHookError::InvalidMarketState))?;
     state
         .params
         .validate()
         .map_err(|_| ProgramError::from(CaptainHookError::InvalidMarketState))?;
-    if state.reserve_quote == 0 || state.reserve_token == 0 {
-        return Err(CaptainHookError::InvalidMarketState.into());
-    }
     Ok(state)
 }
 
@@ -722,6 +788,386 @@ fn validate_direction(input_index: u8, output_index: u8) -> Result<(), CaptainHo
     }
 }
 
+fn process_init_market(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    instruction_data: &[u8],
+) -> ProgramResult {
+    let raw = psi::parse_instruction::<Vec<u8>>(psi::discriminator::INIT_MARKET, instruction_data)
+        .ok_or(CaptainHookError::BadInitData)?;
+    let params =
+        CaptainHookInitParams::try_from_slice(&raw).map_err(|_| CaptainHookError::BadInitData)?;
+    params.validate()?;
+    if accounts.len() < init_strategy_accounts::LEN {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let (expected, bump) = market_pda(program_id, &params)?;
+    let state_acc = &accounts[init_accounts::MARKET_STATE];
+    if state_acc.key != &expected {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    let signer_acc = &accounts[init_accounts::MARKET_SIGNER];
+    let signer = pipeline_market_signer(program_id, state_acc.key);
+    if !signer_acc.is_signer || signer_acc.key != &signer {
+        return Err(CaptainHookError::InvalidMarketSigner.into());
+    }
+    let payer = &accounts[init_accounts::PAYER];
+    let system_program = &accounts[init_accounts::SYSTEM_PROGRAM];
+    if system_program.key.to_bytes() != settlement::SYSTEM_PROGRAM_ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let quote_vault_acc = &accounts[init_strategy_accounts::QUOTE_VAULT];
+    let token_vault_acc = &accounts[init_strategy_accounts::TOKEN_VAULT];
+    let state_key_bytes = state_acc.key.to_bytes();
+    validate_vault(
+        quote_vault_acc,
+        &params.quote_vault,
+        &params.quote_mint,
+        &state_key_bytes,
+    )?;
+    validate_vault(
+        token_vault_acc,
+        &params.token_vault,
+        &params.token_mint,
+        &state_key_bytes,
+    )?;
+    let quote_reserve = {
+        let data = quote_vault_acc.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    let token_reserve = {
+        let data = token_vault_acc.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    let digest = params.digest()?;
+    let auction_reserve_price = params.auction_reserve_price;
+    let state = CaptainHookMarketState {
+        magic: MARKET_MAGIC,
+        market_signer: signer.to_bytes(),
+        bump,
+        params,
+        reserve_quote: quote_reserve,
+        reserve_token: token_reserve,
+        total_volume_quote: 0,
+        total_hook_tax_token: 0,
+        swap_count: 0,
+        auction: HookAuction {
+            hook_id: 0,
+            seller: [0u8; 32],
+            reserve_price: auction_reserve_price,
+            highest_bidder: [0u8; 32],
+            highest_bid: 0,
+            start_ts: 0,
+            end_ts: 0,
+            bid_count: 0,
+            active: false,
+            settled: false,
+        },
+        rake: settlement::RakeLedger::default(),
+    };
+    let enc = borsh::to_vec(&state).map_err(|_| CaptainHookError::BadInitData)?;
+    let space = enc.len();
+    let lamports = Rent::get()?.minimum_balance(space);
+    let bump_seed = [bump];
+    let seed_bytes = market_seed_bytes(&digest, &bump_seed);
+    let signer_seeds: &[&[&[u8]]] = &[&seed_bytes];
+
+    // Pre-funded-safe PDA creation: rent from payer[2], then only the market_state PDA
+    // is allocated and assigned. The payer is never reassigned or allocated.
+    let transfer_ix =
+        settlement::build_system_transfer_ix(payer.key, state_acc.key, lamports);
+    invoke_signed(
+        &transfer_ix,
+        &[payer.clone(), state_acc.clone(), system_program.clone()],
+        signer_seeds,
+    )?;
+    let allocate_ix = settlement::build_system_allocate_ix(state_acc.key, space as u64);
+    invoke_signed(
+        &allocate_ix,
+        &[state_acc.clone(), system_program.clone()],
+        signer_seeds,
+    )?;
+    let assign_ix = settlement::build_system_assign_ix(state_acc.key, program_id);
+    invoke_signed(
+        &assign_ix,
+        &[state_acc.clone(), system_program.clone()],
+        signer_seeds,
+    )?;
+
+    store_market(state_acc, &state)?;
+    msg!("strategy-captain-hook: initialized market");
+    Ok(())
+}
+
+fn execute_token_swap<'a>(
+    _program_id: &Pubkey,
+    accounts: &[AccountInfo<'a>],
+    req: &SwapRequest,
+    state_acc: &AccountInfo<'a>,
+    state: &mut CaptainHookMarketState,
+    extra: ParsedExtra,
+) -> ProgramResult {
+    if accounts.len() < trade_accounts::LEN + 1 {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let input_index = req.trade.input_index;
+    let output_index = req.trade.output_index;
+    validate_direction(input_index, output_index)?;
+    let (expected_input_vault, expected_output_vault, expected_input_mint, expected_output_mint) =
+        match (input_index, output_index) {
+            (0, 1) => (
+                state.params.quote_vault,
+                state.params.token_vault,
+                state.params.quote_mint,
+                state.params.token_mint,
+            ),
+            (1, 0) => (
+                state.params.token_vault,
+                state.params.quote_vault,
+                state.params.token_mint,
+                state.params.quote_mint,
+            ),
+            _ => return Err(CaptainHookError::InvalidDirection.into()),
+        };
+    let input_vault = &accounts[trade_accounts::INPUT_VAULT];
+    let output_vault = &accounts[trade_accounts::LEN];
+    if input_vault.key.to_bytes() != expected_input_vault
+        || output_vault.key.to_bytes() != expected_output_vault
+        || accounts[trade_accounts::INPUT_MINT].key.to_bytes() != expected_input_mint
+        || accounts[trade_accounts::OUTPUT_MINT].key.to_bytes() != expected_output_mint
+    {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    let pre_existing = resolve_pre_existing_balance(
+        accounts,
+        extra.pre_existing_balance,
+        input_index,
+        output_index,
+        req.amount_sent,
+        true,
+    );
+    check_holder_gate(pre_existing, state.params.holder_gate_min_balance)?;
+    let vault_balance = {
+        let data = input_vault.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    // Rule 2 baseline includes any pending rake sitting in the token vault so only the
+    // present call's arrival can ever be credited.
+    let recorded_reserve = if input_index == 0 {
+        state.reserve_quote
+    } else {
+        state
+            .reserve_token
+            .checked_add(state.rake.pending)
+            .ok_or(CaptainHookError::ArithmeticOverflow)?
+    };
+    let credited =
+        settlement::credited_input_delta(vault_balance, recorded_reserve, req.amount_sent);
+    let outcome = quote_swap_net(state, input_index, output_index, credited)?;
+    if outcome.amount_out < req.min_amount_out {
+        return Err(CaptainHookError::SlippageExceeded.into());
+    }
+
+    // Conserved in-kind stacc rake via RakeLedger, denominated in token tokens.
+    let mut ledger = state.rake;
+    let transfer_amount = match (input_index, output_index) {
+        (0, 1) => {
+            let (net_out, _rake) =
+                ledger.split_and_accrue(outcome.amount_out, stacc_rake::STACC_RAKE_BPS)?;
+            state.reserve_quote = outcome.next_reserve_quote;
+            state.reserve_token = outcome.next_reserve_token;
+            net_out
+        }
+        (1, 0) => {
+            let (_net_in, rake) =
+                ledger.split_and_accrue(credited, stacc_rake::STACC_RAKE_BPS)?;
+            state.reserve_quote = outcome.next_reserve_quote;
+            state.reserve_token = outcome
+                .next_reserve_token
+                .checked_sub(rake)
+                .ok_or(CaptainHookError::ArithmeticOverflow)?;
+            outcome.amount_out
+        }
+        _ => return Err(CaptainHookError::InvalidDirection.into()),
+    };
+    state.rake = ledger;
+    let observed_input_tax = if input_index == 1 {
+        req.trade.amount.saturating_sub(credited)
+    } else {
+        0
+    };
+    state.total_hook_tax_token = state
+        .total_hook_tax_token
+        .checked_add(outcome.output_hook_tax)
+        .and_then(|value| value.checked_add(observed_input_tax))
+        .ok_or(CaptainHookError::ArithmeticOverflow)?;
+    state.total_volume_quote = state
+        .total_volume_quote
+        .checked_add(if input_index == 0 {
+            credited
+        } else {
+            outcome.amount_out
+        })
+        .ok_or(CaptainHookError::ArithmeticOverflow)?;
+    state.swap_count = state
+        .swap_count
+        .checked_add(1)
+        .ok_or(CaptainHookError::ArithmeticOverflow)?;
+
+    let digest = state.params.digest()?;
+    let bump_seed = [state.bump];
+    let seed_bytes = market_seed_bytes(&digest, &bump_seed);
+    let signer_seeds: &[&[&[u8]]] = &[&seed_bytes];
+    settlement::invoke_transfer_checked_signed(
+        &accounts[trade_accounts::OUTPUT_TOKEN_PROGRAM],
+        output_vault,
+        &accounts[trade_accounts::OUTPUT_MINT],
+        &accounts[trade_accounts::TRADER_OUTPUT],
+        state_acc,
+        transfer_amount,
+        &accounts[trade_accounts::LEN + 1..],
+        signer_seeds,
+    )?;
+    store_market(state_acc, state)?;
+    msg!("strategy-captain-hook: swap settled; output sent and rake accrued");
+    Ok(())
+}
+
+fn process_swap(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    req: &SwapRequest,
+) -> ProgramResult {
+    if req.trade.mode != TradeMode::ExactIn {
+        return Err(CaptainHookError::ExactOutUnsupported.into());
+    }
+    if accounts.len() < trade_accounts::LEN {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let state_acc = &accounts[trade_accounts::MARKET_STATE];
+    let mut state = load_market(state_acc, program_id)?;
+    let signer = &accounts[trade_accounts::MARKET_SIGNER];
+    if !signer.is_signer || signer.key.to_bytes() != state.market_signer {
+        return Err(CaptainHookError::InvalidMarketSigner.into());
+    }
+    let extra = parse_extra(&req.trade.extra)?;
+    match extra.action {
+        TRADE_OP => execute_token_swap(program_id, accounts, req, state_acc, &mut state, extra),
+        PLACE_BID_OP => {
+            let now_ts = clock_timestamp(accounts)?;
+            let bidder = req
+                .trade
+                .trader
+                .ok_or(CaptainHookError::BadTradeRequest)?;
+            let result = place_hook_bid(
+                &state.params,
+                &state.auction,
+                bidder,
+                extra.bid_amount,
+                now_ts,
+            )?;
+            state.auction = result.auction;
+            store_market(state_acc, &state)?;
+            Ok(())
+        }
+        SETTLE_AUCTION_OP => {
+            let now_ts = clock_timestamp(accounts)?;
+            state.auction = settle_hook_auction(&state.auction, now_ts)?;
+            store_market(state_acc, &state)?;
+            Ok(())
+        }
+        START_AUCTION_OP => {
+            let now_ts = clock_timestamp(accounts)?;
+            let args = parse_start_auction_args(&req.trade.extra)?;
+            state.auction = start_hook_auction(&state.auction, &args, now_ts)?;
+            store_market(state_acc, &state)?;
+            Ok(())
+        }
+        _ => Err(CaptainHookError::BadTradeRequest.into()),
+    }
+}
+
+fn process_claim_stacc_rake(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    if accounts.len() < claim_accounts::LEN {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let state_acc = &accounts[claim_accounts::MARKET_STATE];
+    let mut state = load_market(state_acc, program_id)?;
+    let vault = &accounts[claim_accounts::TOKEN_VAULT];
+    let rake_ata = &accounts[claim_accounts::RAKE_ATA];
+    let mint = &accounts[claim_accounts::TOKEN_MINT];
+    let token_program = &accounts[claim_accounts::TOKEN_PROGRAM];
+    if vault.key.to_bytes() != state.params.token_vault
+        || mint.key.to_bytes() != state.params.token_mint
+    {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    let (expected_ata, _) = Pubkey::find_program_address(
+        &[
+            STACC_FEE_RECIPIENT.as_ref(),
+            token_program.key.as_ref(),
+            mint.key.as_ref(),
+        ],
+        &ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
+    if rake_ata.key != &expected_ata {
+        return Err(CaptainHookError::InvalidMarketState.into());
+    }
+    {
+        let data = rake_ata.try_borrow_data()?;
+        if data.len() < settlement::TOKEN_ACCOUNT_MIN_LEN {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        if settlement::read_token_mint(&data)? != state.params.token_mint
+            || settlement::read_token_owner(&data)? != STACC_FEE_RECIPIENT.to_bytes()
+        {
+            return Err(CaptainHookError::InvalidMarketState.into());
+        }
+    }
+    {
+        let data = vault.try_borrow_data()?;
+        if data.len() < settlement::TOKEN_ACCOUNT_MIN_LEN {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        if settlement::read_token_mint(&data)? != state.params.token_mint
+            || settlement::read_token_owner(&data)? != state_acc.key.to_bytes()
+        {
+            return Err(CaptainHookError::InvalidMarketState.into());
+        }
+    }
+    let mut ledger = state.rake;
+    let payout = ledger.take_claimable()?;
+    if payout == 0 {
+        return Ok(());
+    }
+    let vault_balance = {
+        let data = vault.try_borrow_data()?;
+        settlement::read_token_amount(&data)?
+    };
+    if vault_balance < payout {
+        return Err(ProgramError::InsufficientFunds);
+    }
+    // Checks-effects-interactions: persist the claimed ledger before paying out rake.
+    state.rake = ledger;
+    store_market(state_acc, &state)?;
+    let digest = state.params.digest()?;
+    let bump_seed = [state.bump];
+    let seed_bytes = market_seed_bytes(&digest, &bump_seed);
+    let signer_seeds: &[&[&[u8]]] = &[&seed_bytes];
+    settlement::invoke_transfer_checked_signed(
+        token_program,
+        vault,
+        mint,
+        rake_ata,
+        state_acc,
+        payout,
+        &accounts[claim_accounts::LEN..],
+        signer_seeds,
+    )?;
+    msg!("strategy-captain-hook: paid accrued stacc rake to recipient ATA");
+    Ok(())
+}
+
 pub fn process_instruction(
     program_id: &Pubkey,
     accounts: &[AccountInfo],
@@ -735,48 +1181,7 @@ pub fn process_instruction(
         .map_err(|_| ProgramError::InvalidInstructionData)?;
     match disc {
         psi::discriminator::INIT_MARKET => {
-            let raw = psi::parse_instruction::<Vec<u8>>(disc, instruction_data)
-                .ok_or(CaptainHookError::BadInitData)?;
-            let params =
-                CaptainHookInitParams::try_from_slice(&raw).map_err(|_| CaptainHookError::BadInitData)?;
-            params.validate()?;
-            if accounts.len() < init_accounts::LEN {
-                return Err(ProgramError::NotEnoughAccountKeys);
-            }
-            let (expected, _) = market_pda(program_id, &params)?;
-            let state_acc = &accounts[init_accounts::MARKET_STATE];
-            if state_acc.key != &expected {
-                return Err(CaptainHookError::InvalidMarketState.into());
-            }
-            let signer_acc = &accounts[init_accounts::MARKET_SIGNER];
-            let signer = pipeline_market_signer(program_id, state_acc.key);
-            if !signer_acc.is_signer || signer_acc.key != &signer {
-                return Err(CaptainHookError::InvalidMarketSigner.into());
-            }
-            let state = CaptainHookMarketState {
-                magic: MARKET_MAGIC,
-                market_signer: signer.to_bytes(),
-                reserve_quote: params.reserve_quote,
-                reserve_token: params.reserve_token,
-                total_volume_quote: 0,
-                total_hook_tax_token: 0,
-                swap_count: 0,
-                auction: HookAuction {
-                    hook_id: 0,
-                    seller: [0u8; 32],
-                    reserve_price: params.auction_reserve_price,
-                    highest_bidder: [0u8; 32],
-                    highest_bid: 0,
-                    start_ts: 0,
-                    end_ts: 0,
-                    bid_count: 0,
-                    active: false,
-                    settled: false,
-                },
-                params,
-            };
-            store_market(state_acc, &state)?;
-            Ok(())
+            process_init_market(program_id, accounts, instruction_data)
         }
         psi::discriminator::MARKET_INFO => {
             if accounts.len() < info_accounts::LEN {
@@ -866,120 +1271,9 @@ pub fn process_instruction(
         psi::discriminator::SWAP => {
             let req = psi::parse_instruction::<SwapRequest>(disc, instruction_data)
                 .ok_or(CaptainHookError::BadTradeRequest)?;
-            if req.trade.mode != TradeMode::ExactIn {
-                return Err(CaptainHookError::ExactOutUnsupported.into());
-            }
-            if accounts.len() < trade_accounts::LEN {
-                return Err(ProgramError::NotEnoughAccountKeys);
-            }
-            let mut state = load_market(&accounts[trade_accounts::MARKET_STATE], program_id)?;
-            let signer = &accounts[trade_accounts::MARKET_SIGNER];
-            if !signer.is_signer || signer.key.to_bytes() != state.market_signer {
-                return Err(CaptainHookError::InvalidMarketSigner.into());
-            }
-            let extra = parse_extra(&req.trade.extra)?;
-            match extra.action {
-                TRADE_OP => {
-                    validate_direction(req.trade.input_index, req.trade.output_index)?;
-                    let out_vault_key = if req.trade.output_index == 0 {
-                        state.params.quote_vault
-                    } else {
-                        state.params.token_vault
-                    };
-                    let out_vault_acc = accounts
-                        .get(trade_accounts::LEN)
-                        .ok_or(ProgramError::NotEnoughAccountKeys)?;
-                    if out_vault_acc.key.to_bytes() != out_vault_key {
-                        return Err(CaptainHookError::InvalidMarketState.into());
-                    }
-                    let pre_existing = resolve_pre_existing_balance(
-                        accounts,
-                        extra.pre_existing_balance,
-                        req.trade.input_index,
-                        req.trade.output_index,
-                        req.amount_sent,
-                        true,
-                    );
-                    check_holder_gate(pre_existing, state.params.holder_gate_min_balance)?;
-                    let reserve_in = if req.trade.input_index == 0 {
-                        state.reserve_quote
-                    } else {
-                        state.reserve_token
-                    };
-                    let vault_balance =
-                        token_account_amount(&accounts[trade_accounts::INPUT_VAULT])
-                            .ok_or(CaptainHookError::BadAccountData)?;
-                    let credited =
-                        psi::credited_input(vault_balance, reserve_in, req.amount_sent);
-                    let outcome = quote_swap_net(
-                        &state,
-                        req.trade.input_index,
-                        req.trade.output_index,
-                        credited,
-                    )?;
-                    if outcome.amount_out < req.min_amount_out {
-                        return Err(CaptainHookError::SlippageExceeded.into());
-                    }
-                    let observed_input_tax = if req.trade.input_index == 1 {
-                        req.trade.amount.saturating_sub(credited)
-                    } else {
-                        0
-                    };
-                    state.reserve_quote = outcome.next_reserve_quote;
-                    state.reserve_token = outcome.next_reserve_token;
-                    state.total_hook_tax_token = state
-                        .total_hook_tax_token
-                        .checked_add(outcome.output_hook_tax)
-                        .and_then(|value| value.checked_add(observed_input_tax))
-                        .ok_or(CaptainHookError::ArithmeticOverflow)?;
-                    state.total_volume_quote = state
-                        .total_volume_quote
-                        .checked_add(if req.trade.input_index == 0 {
-                            credited
-                        } else {
-                            outcome.amount_out
-                        })
-                        .ok_or(CaptainHookError::ArithmeticOverflow)?;
-                    state.swap_count = state
-                        .swap_count
-                        .checked_add(1)
-                        .ok_or(CaptainHookError::ArithmeticOverflow)?;
-                    store_market(&accounts[trade_accounts::MARKET_STATE], &state)?;
-                    Ok(())
-                }
-                PLACE_BID_OP => {
-                    let now_ts = clock_timestamp(accounts)?;
-                    let bidder = req
-                        .trade
-                        .trader
-                        .ok_or(CaptainHookError::BadTradeRequest)?;
-                    let result = place_hook_bid(
-                        &state.params,
-                        &state.auction,
-                        bidder,
-                        extra.bid_amount,
-                        now_ts,
-                    )?;
-                    state.auction = result.auction;
-                    store_market(&accounts[trade_accounts::MARKET_STATE], &state)?;
-                    Ok(())
-                }
-                SETTLE_AUCTION_OP => {
-                    let now_ts = clock_timestamp(accounts)?;
-                    state.auction = settle_hook_auction(&state.auction, now_ts)?;
-                    store_market(&accounts[trade_accounts::MARKET_STATE], &state)?;
-                    Ok(())
-                }
-                START_AUCTION_OP => {
-                    let now_ts = clock_timestamp(accounts)?;
-                    let args = parse_start_auction_args(&req.trade.extra)?;
-                    state.auction = start_hook_auction(&state.auction, &args, now_ts)?;
-                    store_market(&accounts[trade_accounts::MARKET_STATE], &state)?;
-                    Ok(())
-                }
-                _ => Err(CaptainHookError::BadTradeRequest.into()),
-            }
+            process_swap(program_id, accounts, &req)
         }
+        settlement::CLAIM_STACC_RAKE_DISC => process_claim_stacc_rake(program_id, accounts),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -990,6 +1284,39 @@ entrypoint!(process_instruction);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solana_sysvar::clock::Clock;
+    use solana_sysvar::program_stubs::{set_syscall_stubs, SyscallStubs};
+    use std::sync::OnceLock;
+
+    struct TestSyscallStubs;
+
+    impl SyscallStubs for TestSyscallStubs {
+        fn sol_get_rent_sysvar(&self, var_addr: *mut u8) -> u64 {
+            let rent = Rent::default();
+            // SAFETY: the runtime passes a pointer to a writable, aligned Rent buffer.
+            unsafe {
+                (var_addr as *mut Rent).write(rent);
+            }
+            0
+        }
+
+        fn sol_get_clock_sysvar(&self, var_addr: *mut u8) -> u64 {
+            let clock = Clock::default();
+            // SAFETY: the runtime passes a pointer to a writable, aligned Clock buffer.
+            unsafe {
+                (var_addr as *mut Clock).write(clock);
+            }
+            0
+        }
+    }
+
+    fn ensure_syscall_stubs() {
+        static INIT: OnceLock<()> = OnceLock::new();
+        INIT.get_or_init(|| {
+            let _ = set_syscall_stubs(Box::new(TestSyscallStubs));
+        });
+    }
+
     fn sample_params() -> CaptainHookInitParams {
         CaptainHookInitParams {
             quote_mint: psi::NATIVE_MINT,
@@ -1015,6 +1342,7 @@ mod tests {
         CaptainHookMarketState {
             magic: MARKET_MAGIC,
             market_signer: [7u8; 32],
+            bump: 255,
             reserve_quote: params.reserve_quote,
             reserve_token: params.reserve_token,
             total_volume_quote: 0,
@@ -1033,6 +1361,7 @@ mod tests {
                 settled: false,
             },
             params,
+            rake: settlement::RakeLedger::default(),
         }
     }
 
@@ -1051,9 +1380,17 @@ mod tests {
         }
     }
 
-    fn token_data(amount: u64) -> Vec<u8> {
-        let mut data = vec![0u8; 165];
+    fn token_account_data(mint: [u8; 32], owner: [u8; 32], amount: u64) -> Vec<u8> {
+        let mut data = vec![0u8; settlement::TOKEN_ACCOUNT_MIN_LEN];
+        data[0..32].copy_from_slice(&mint);
+        data[32..64].copy_from_slice(&owner);
         data[64..72].copy_from_slice(&amount.to_le_bytes());
+        data
+    }
+
+    fn mint_data(decimals: u8) -> Vec<u8> {
+        let mut data = vec![0u8; settlement::MINT_MIN_LEN];
+        data[settlement::MINT_DECIMALS_OFFSET] = decimals;
         data
     }
 
@@ -1161,7 +1498,7 @@ mod tests {
         after_buy.reserve_quote = buy.next_reserve_quote;
         after_buy.reserve_token = buy.next_reserve_token;
         let round_trip = quote_sell(&after_buy, buy.amount_out).expect("round trip");
-        assert!(round_trip.amount_out <= 100_000_000);
+        assert!(round_trip.amount_out < 100_000_000);
     }
 
     #[test]
@@ -1170,7 +1507,6 @@ mod tests {
         let auction = active_auction();
         assert_eq!(minimum_next_bid(&params, &auction), Ok(10_000));
 
-        // Bid inside the final 30 seconds extends end_ts by 60 seconds.
         let late = place_hook_bid(&params, &auction, [8u8; 32], 10_000, 980)
             .expect("late bid accepted");
         assert_eq!(late.outcome.bid, 10_000);
@@ -1182,7 +1518,6 @@ mod tests {
         assert_eq!(late.auction.highest_bidder, [8u8; 32]);
         assert_eq!(late.auction.bid_count, 1);
 
-        // Exact minimum increment is accepted and outside the window does not extend.
         let early = place_hook_bid(&params, &late.auction, [9u8; 32], 10_500, 900)
             .expect("exact increment accepted");
         assert_eq!(early.outcome.previous_bid, 10_000);
@@ -1190,7 +1525,6 @@ mod tests {
         assert!(!early.outcome.extended);
         assert_eq!(early.outcome.new_end_ts, 1_060);
 
-        // One unit below the minimum increment is rejected once a bid exists.
         let mut with_bid = auction.clone();
         with_bid.highest_bid = 10_000;
         with_bid.highest_bidder = [8u8; 32];
@@ -1219,7 +1553,6 @@ mod tests {
             Err(CaptainHookError::AuctionAlreadySettled)
         );
 
-        // Settlement only after end_ts.
         assert_eq!(
             settle_hook_auction(&auction, 999),
             Err(CaptainHookError::AuctionNotEnded)
@@ -1265,20 +1598,37 @@ mod tests {
     }
 
     #[test]
-    fn init_market_creates_expected_pda_state() {
+    fn init_market_creates_pda_and_validates_pda_owned_vaults() {
+        ensure_syscall_stubs();
         let program_id = Pubkey::new_from_array([42u8; 32]);
         let params = sample_params();
-        let (state_key, _) = market_pda(&program_id, &params).expect("pda");
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
         let signer_key = pipeline_market_signer(&program_id, &state_key);
-        let system_key = Pubkey::new_from_array([0u8; 32]);
+        let system_key = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
         let payer_key = Pubkey::new_from_array([5u8; 32]);
+        let quote_vault_key = Pubkey::new_from_array(params.quote_vault);
+        let token_vault_key = Pubkey::new_from_array(params.token_vault);
         let raw_params = borsh::to_vec(&params).expect("params bytes");
         let ix = psi::instruction_data(psi::discriminator::INIT_MARKET, &raw_params);
-        let keys = vec![signer_key, state_key, payer_key, system_key];
-        let owners = vec![system_key, program_id, system_key, system_key];
-        let signers = vec![true, false, false, false];
-        let writable = vec![false, true, true, false];
-        let data = vec![vec![], vec![0u8; 512], vec![], vec![]];
+        let keys = vec![
+            signer_key,
+            state_key,
+            payer_key,
+            system_key,
+            quote_vault_key,
+            token_vault_key,
+        ];
+        let owners = vec![system_key; 6];
+        let signers = vec![true, false, true, false, false, false];
+        let writable = vec![false, true, true, false, true, true];
+        let data = vec![
+            vec![],
+            vec![0u8; 4096],
+            vec![],
+            vec![],
+            token_account_data(params.quote_mint, state_key.to_bytes(), 500_000),
+            token_account_data(params.token_mint, state_key.to_bytes(), 5_000_000),
+        ];
         let (result, out) = run_instruction(
             &keys, &owners, &signers, &writable, &data, &program_id, &ix,
         );
@@ -1287,27 +1637,66 @@ mod tests {
         let state = CaptainHookMarketState::deserialize(&mut slice).expect("state");
         assert_eq!(state.magic, MARKET_MAGIC);
         assert_eq!(state.market_signer, signer_key.to_bytes());
+        assert_eq!(state.bump, bump);
         assert_eq!(state.params, params);
-        assert_eq!(state.reserve_quote, params.reserve_quote);
-        assert_eq!(state.reserve_token, params.reserve_token);
+        assert_eq!(state.reserve_quote, 500_000);
+        assert_eq!(state.reserve_token, 5_000_000);
+        assert_eq!(state.rake, settlement::RakeLedger::default());
         assert_eq!(state.auction.reserve_price, params.auction_reserve_price);
         assert!(!state.auction.active);
+
+        // A vault whose token authority is not the market_state PDA is rejected.
+        let mut bad_data = data.clone();
+        bad_data[4] = token_account_data(params.quote_mint, [99u8; 32], 500_000);
+        let (bad_result, _) = run_instruction(
+            &keys, &owners, &signers, &writable, &bad_data, &program_id, &ix,
+        );
+        assert_eq!(bad_result, Err(CaptainHookError::InvalidMarketState.into()));
+
+        // A vault whose mint is not the configured mint is rejected.
+        let mut bad_mint = data.clone();
+        bad_mint[5] = token_account_data(params.quote_mint, state_key.to_bytes(), 5_000_000);
+        let (bad_mint_result, _) = run_instruction(
+            &keys, &owners, &signers, &writable, &bad_mint, &program_id, &ix,
+        );
+        assert_eq!(bad_mint_result, Err(CaptainHookError::InvalidMarketState.into()));
+
+        // Wrong signer key is rejected even when marked as a signer.
+        let mut bad_keys = keys.clone();
+        bad_keys[0] = Pubkey::new_from_array([98u8; 32]);
+        let (bad_signer_result, _) = run_instruction(
+            &bad_keys, &owners, &signers, &writable, &data, &program_id, &ix,
+        );
+        assert_eq!(
+            error_code(bad_signer_result),
+            Some(CaptainHookError::InvalidMarketSigner as u32)
+        );
     }
 
-    fn swap_fixture(program_id: &Pubkey, params: &CaptainHookInitParams, state: &CaptainHookMarketState)
-        -> (Vec<Pubkey>, Vec<Pubkey>, Vec<bool>, Vec<bool>, Vec<Vec<u8>>, Pubkey, Pubkey) {
+    fn swap_fixture(
+        program_id: &Pubkey,
+        params: &CaptainHookInitParams,
+        state: &CaptainHookMarketState,
+        vault_balance: u64,
+    ) -> (
+        Vec<Pubkey>,
+        Vec<Pubkey>,
+        Vec<bool>,
+        Vec<bool>,
+        Vec<Vec<u8>>,
+    ) {
         let (state_key, _) = market_pda(program_id, params).expect("pda");
         let signer_key = pipeline_market_signer(program_id, &state_key);
+        let system_key = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
+        let token_program = Pubkey::new_from_array([13u8; 32]);
         let trader = Pubkey::new_from_array([9u8; 32]);
         let trader_input = Pubkey::new_from_array([10u8; 32]);
         let trader_output = Pubkey::new_from_array([11u8; 32]);
-        let input_vault = Pubkey::new_from_array([12u8; 32]);
+        let input_vault = Pubkey::new_from_array(params.quote_vault);
+        let output_vault = Pubkey::new_from_array(params.token_vault);
         let quote_mint_key = Pubkey::new_from_array(params.quote_mint);
         let token_mint_key = Pubkey::new_from_array(params.token_mint);
-        let token_program = Pubkey::new_from_array([13u8; 32]);
-        let out_vault_key = Pubkey::new_from_array(params.token_vault);
-        let clock_key = Pubkey::from_str_const(CLOCK_SYSVAR_ID);
-        let system_key = Pubkey::new_from_array([0u8; 32]);
+        let hook_program = Pubkey::new_from_array(params.transfer_hook_program);
         let keys = vec![
             signer_key,
             state_key,
@@ -1319,8 +1708,8 @@ mod tests {
             token_mint_key,
             token_program,
             token_program,
-            out_vault_key,
-            clock_key,
+            output_vault,
+            hook_program,
         ];
         let owners = vec![
             system_key,
@@ -1336,29 +1725,43 @@ mod tests {
             token_program,
             system_key,
         ];
-        let signers = vec![true, false, false, false, false, false, false, false, false, false, false, false];
-        let writable = vec![false, true, false, true, true, true, false, false, false, false, true, false];
+        let signers = vec![
+            true, false, false, false, false, false, false, false, false, false, false, false,
+        ];
+        let writable = vec![
+            false, true, false, true, true, true, false, false, false, false, true, false,
+        ];
         let state_data = borsh::to_vec(state).expect("state bytes");
-        let mut data = vec![vec![0u8; 165]; 12];
-        data[1] = state_data;
-        data[3] = token_data(1_000_000);
-        data[4] = token_data(5_000);
-        data[5] = token_data(params.reserve_quote.saturating_add(100_000_000));
-        data[10] = token_data(0);
-        data[11] = clock_data(1_000);
-        (keys, owners, signers, writable, data, state_key, signer_key)
+        let data = vec![
+            vec![],
+            state_data,
+            vec![],
+            token_account_data(params.token_mint, trader.to_bytes(), 1_000_000),
+            token_account_data(params.token_mint, trader.to_bytes(), 5_000),
+            token_account_data(params.quote_mint, state_key.to_bytes(), vault_balance),
+            mint_data(6),
+            mint_data(6),
+            vec![],
+            vec![],
+            token_account_data(params.token_mint, state_key.to_bytes(), 1_000_000_000),
+            vec![],
+        ];
+        (keys, owners, signers, writable, data)
     }
 
     #[test]
-    fn swap_buy_updates_reserves_and_enforces_holder_gate_and_signer() {
+    fn swap_buy_reads_real_vault_accrues_rake_and_updates_reserves() {
+        ensure_syscall_stubs();
         let program_id = Pubkey::new_from_array([42u8; 32]);
         let params = sample_params();
         let mut state = sample_state();
-        let (state_key, _) = market_pda(&program_id, &params).expect("pda");
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
         let signer_key = pipeline_market_signer(&program_id, &state_key);
         state.market_signer = signer_key.to_bytes();
-        let (keys, owners, signers, writable, data, _state_key, _signer_key) =
-            swap_fixture(&program_id, &params, &state);
+        state.bump = bump;
+        // Recorded quote reserve = 1_000_000_000; vault holds reserve + 100_000_000 sent.
+        let (keys, owners, signers, writable, data) =
+            swap_fixture(&program_id, &params, &state, 1_100_000_000);
         let request = SwapRequest {
             trade: TradeRequest {
                 mode: TradeMode::ExactIn,
@@ -1376,12 +1779,32 @@ mod tests {
             &keys, &owners, &signers, &writable, &data, &program_id, &ix,
         );
         assert_eq!(result, Ok(()));
-        let after = CaptainHookMarketState::try_from_slice(&out[1]).expect("state");
+        let mut slice = out[trade_accounts::MARKET_STATE].as_slice();
+        let after = CaptainHookMarketState::deserialize(&mut slice).expect("state");
         assert_eq!(after.reserve_quote, 1_100_000_000);
         assert_eq!(after.reserve_token, 909_090_910);
         assert_eq!(after.total_hook_tax_token, 4_545_455);
         assert_eq!(after.total_volume_quote, 100_000_000);
         assert_eq!(after.swap_count, 1);
+        // Rake is 10 bps of the quoted output amount (86_363_635) = 86_363.
+        assert_eq!(after.rake.accrued_total, 86_363);
+        assert_eq!(after.rake.pending, 86_363);
+        assert_eq!(after.rake.paid_total, 0);
+        assert_eq!(
+            after.rake.paid_total + after.rake.pending,
+            after.rake.accrued_total
+        );
+        // Rule 1: swap quote math matches pipeline_quote for the same input.
+        let quoted = quote_buy(&state, 100_000_000).expect("quote");
+        assert_eq!(quoted.amount_out, 86_363_635);
+        assert_eq!(
+            quoted.next_reserve_quote,
+            after.reserve_quote
+        );
+        assert_eq!(
+            quoted.next_reserve_token,
+            after.reserve_token
+        );
 
         // Non-signer at index 0 is rejected even with the right key.
         let mut bad_signers = signers.clone();
@@ -1419,7 +1842,7 @@ mod tests {
 
         // Holder gate denies a pre-existing balance below the threshold.
         let mut low_holder_data = data.clone();
-        low_holder_data[4] = token_data(999);
+        low_holder_data[4] = token_account_data(params.token_mint, keys[2].to_bytes(), 999);
         let (denied_result, _) = run_instruction(
             &keys, &owners, &signers, &writable, &low_holder_data, &program_id, &ix,
         );
@@ -1430,30 +1853,261 @@ mod tests {
     }
 
     #[test]
-    fn quote_instruction_enforces_holder_gate_and_honors_extra_override() {
+    fn swap_donation_beyond_amount_sent_is_not_credited() {
+        ensure_syscall_stubs();
         let program_id = Pubkey::new_from_array([42u8; 32]);
         let params = sample_params();
         let mut state = sample_state();
-        let (state_key, _) = market_pda(&program_id, &params).expect("pda");
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
         let signer_key = pipeline_market_signer(&program_id, &state_key);
         state.market_signer = signer_key.to_bytes();
-        let system_key = Pubkey::new_from_array([0u8; 32]);
-        let trader = Pubkey::new_from_array([9u8; 32]);
-        let trader_input = Pubkey::new_from_array([10u8; 32]);
-        let trader_output = Pubkey::new_from_array([11u8; 32]);
-        let input_vault = Pubkey::new_from_array([12u8; 32]);
-        let quote_mint_key = Pubkey::new_from_array(params.quote_mint);
-        let token_mint_key = Pubkey::new_from_array(params.token_mint);
+        state.bump = bump;
+        // 1_000_000_000 reserve + 100_000_000 sent + 777_777 donated directly.
+        let (keys, owners, signers, writable, data) =
+            swap_fixture(&program_id, &params, &state, 1_100_777_777);
+        let request = SwapRequest {
+            trade: TradeRequest {
+                mode: TradeMode::ExactIn,
+                input_index: 0,
+                output_index: 1,
+                amount: 100_000_000,
+                trader: Some([7u8; 32]),
+                extra: vec![],
+            },
+            amount_sent: 100_000_000,
+            min_amount_out: 1,
+        };
+        let ix = psi::instruction_data(psi::discriminator::SWAP, &request);
+        let (result, out) = run_instruction(
+            &keys, &owners, &signers, &writable, &data, &program_id, &ix,
+        );
+        assert_eq!(result, Ok(()));
+        let mut slice = out[trade_accounts::MARKET_STATE].as_slice();
+        let after = CaptainHookMarketState::deserialize(&mut slice).expect("state");
+        assert_eq!(after.total_volume_quote, 100_000_000);
+        assert_eq!(after.reserve_quote, 1_100_000_000);
+        assert_eq!(after.rake.pending, 86_363);
+    }
+
+    #[test]
+    fn swap_sell_reduces_quote_reserve_and_accrues_token_rake() {
+        ensure_syscall_stubs();
+        let program_id = Pubkey::new_from_array([42u8; 32]);
+        let params = sample_params();
+        let mut state = sample_state();
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
+        let signer_key = pipeline_market_signer(&program_id, &state_key);
+        state.market_signer = signer_key.to_bytes();
+        state.bump = bump;
         let token_program = Pubkey::new_from_array([13u8; 32]);
+        let system_key = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
+        let trader = Pubkey::new_from_array([9u8; 32]);
+        // Vault-level credited = 97_000_000 (after 300 bps input hook tax on 100_000_000).
+        let input_vault_key = Pubkey::new_from_array(params.token_vault);
+        let output_vault_key = Pubkey::new_from_array(params.quote_vault);
+        let token_mint_key = Pubkey::new_from_array(params.token_mint);
+        let quote_mint_key = Pubkey::new_from_array(params.quote_mint);
+        let hook_program = Pubkey::new_from_array(params.transfer_hook_program);
         let keys = vec![
             signer_key,
             state_key,
             trader,
-            trader_input,
-            trader_output,
-            input_vault,
-            quote_mint_key,
+            Pubkey::new_from_array([10u8; 32]),
+            Pubkey::new_from_array([11u8; 32]),
+            input_vault_key,
             token_mint_key,
+            quote_mint_key,
+            token_program,
+            token_program,
+            output_vault_key,
+            hook_program,
+        ];
+        let owners = vec![
+            system_key,
+            program_id,
+            system_key,
+            token_program,
+            token_program,
+            token_program,
+            token_program,
+            token_program,
+            system_key,
+            system_key,
+            token_program,
+            system_key,
+        ];
+        let signers = vec![
+            true, false, false, false, false, false, false, false, false, false, false, false,
+        ];
+        let writable = vec![
+            false, true, false, true, true, true, false, false, false, false, true, false,
+        ];
+        // Token vault holds reserve 1_000_000_000 plus credited 97_000_000.
+        let data = vec![
+            vec![],
+            borsh::to_vec(&state).expect("state bytes"),
+            vec![],
+            token_account_data(params.token_mint, trader.to_bytes(), 2_000_000),
+            token_account_data(params.quote_mint, trader.to_bytes(), 0),
+            token_account_data(params.token_mint, state_key.to_bytes(), 1_097_000_000),
+            mint_data(6),
+            mint_data(6),
+            vec![],
+            vec![],
+            token_account_data(params.quote_mint, state_key.to_bytes(), 1_000_000_000),
+            vec![],
+        ];
+        let request = SwapRequest {
+            trade: TradeRequest {
+                mode: TradeMode::ExactIn,
+                input_index: 1,
+                output_index: 0,
+                amount: 100_000_000,
+                trader: Some([7u8; 32]),
+                extra: vec![],
+            },
+            amount_sent: 100_000_000,
+            min_amount_out: 1,
+        };
+        let ix = psi::instruction_data(psi::discriminator::SWAP, &request);
+        let (result, out) = run_instruction(
+            &keys, &owners, &signers, &writable, &data, &program_id, &ix,
+        );
+        assert_eq!(result, Ok(()));
+        let mut slice = out[trade_accounts::MARKET_STATE].as_slice();
+        let after = CaptainHookMarketState::deserialize(&mut slice).expect("state");
+        // Quote math applied to vault-level credited 97_000_000.
+        let quoted = quote_swap_net(&state, 1, 0, 97_000_000).expect("sell quote");
+        assert_eq!(after.reserve_quote, quoted.next_reserve_quote);
+        let rake = 97_000_000u64 * 10 / 10_000;
+        assert_eq!(after.rake.pending, rake);
+        assert_eq!(
+            after.reserve_token,
+            quoted.next_reserve_token.checked_sub(rake).expect("underflow")
+        );
+        assert_eq!(after.total_hook_tax_token, 3_000_000);
+        assert_eq!(after.swap_count, 1);
+    }
+
+    #[test]
+    fn claim_stacc_rake_pays_accrued_rake_to_recipient_ata_with_cei() {
+        ensure_syscall_stubs();
+        let program_id = Pubkey::new_from_array([42u8; 32]);
+        let params = sample_params();
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
+        let market_signer = pipeline_market_signer(&program_id, &state_key);
+        let token_program = Pubkey::new_from_array([6u8; 32]);
+        let token_mint = Pubkey::new_from_array(params.token_mint);
+        let token_vault = Pubkey::new_from_array(params.token_vault);
+        let (rake_ata_key, _) = Pubkey::find_program_address(
+            &[
+                STACC_FEE_RECIPIENT.as_ref(),
+                token_program.as_ref(),
+                token_mint.as_ref(),
+            ],
+            &ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+        let state = CaptainHookMarketState {
+            magic: MARKET_MAGIC,
+            market_signer: market_signer.to_bytes(),
+            bump,
+            params: params.clone(),
+            reserve_quote: 1_000_000_000,
+            reserve_token: 4_000_000,
+            total_volume_quote: 0,
+            total_hook_tax_token: 0,
+            swap_count: 0,
+            auction: HookAuction {
+                hook_id: 0,
+                seller: [0u8; 32],
+                reserve_price: params.auction_reserve_price,
+                highest_bidder: [0u8; 32],
+                highest_bid: 0,
+                start_ts: 0,
+                end_ts: 0,
+                bid_count: 0,
+                active: false,
+                settled: false,
+            },
+            rake: settlement::RakeLedger {
+                accrued_total: 1_000,
+                paid_total: 0,
+                pending: 1_000,
+            },
+        };
+        let state_bytes = borsh::to_vec(&state).expect("encode state");
+        let keys = vec![state_key, token_vault, rake_ata_key, token_mint, token_program];
+        let owners = vec![
+            program_id,
+            token_program,
+            token_program,
+            token_program,
+            program_id,
+        ];
+        let is_signer = vec![false; 5];
+        let is_writable = vec![true, true, true, false, false];
+        let data = vec![
+            state_bytes.clone(),
+            token_account_data(params.token_mint, state_key.to_bytes(), 4_001_000),
+            token_account_data(params.token_mint, STACC_FEE_RECIPIENT.to_bytes(), 0),
+            mint_data(6),
+            vec![],
+        ];
+        let ix = settlement::CLAIM_STACC_RAKE_DISC.to_vec();
+        let (result, out) = run_instruction(
+            &keys, &owners, &is_signer, &is_writable, &data, &program_id, &ix,
+        );
+        assert_eq!(result, Ok(()));
+        let mut slice = out[claim_accounts::MARKET_STATE].as_slice();
+        let after = CaptainHookMarketState::deserialize(&mut slice).expect("state");
+        assert_eq!(after.rake.pending, 0);
+        assert_eq!(after.rake.paid_total, 1_000);
+        assert_eq!(after.rake.accrued_total, 1_000);
+        assert_eq!(
+            after.rake.paid_total + after.rake.pending,
+            after.rake.accrued_total
+        );
+        assert_eq!(after.reserve_token, 4_000_000);
+
+        // A recipient-owned mismatch is rejected.
+        let mut bad_data = data.clone();
+        bad_data[2] = token_account_data(params.token_mint, [77u8; 32], 0);
+        let (bad_result, _) = run_instruction(
+            &keys, &owners, &is_signer, &is_writable, &bad_data, &program_id, &ix,
+        );
+        assert_eq!(bad_result, Err(CaptainHookError::InvalidMarketState.into()));
+
+        // A vault with the wrong authority is rejected.
+        let mut bad_vault = data;
+        bad_vault[1] = token_account_data(params.token_mint, [88u8; 32], 4_001_000);
+        let (bad_vault_result, _) = run_instruction(
+            &keys, &owners, &is_signer, &is_writable, &bad_vault, &program_id, &ix,
+        );
+        assert_eq!(bad_vault_result, Err(CaptainHookError::InvalidMarketState.into()));
+    }
+
+    #[test]
+    fn quote_instruction_enforces_holder_gate_and_honors_extra_override() {
+        ensure_syscall_stubs();
+        let program_id = Pubkey::new_from_array([42u8; 32]);
+        let params = sample_params();
+        let mut state = sample_state();
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
+        let signer_key = pipeline_market_signer(&program_id, &state_key);
+        state.market_signer = signer_key.to_bytes();
+        state.bump = bump;
+        let system_key = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
+        let token_program = Pubkey::new_from_array([13u8; 32]);
+        let trader = Pubkey::new_from_array([9u8; 32]);
+        let keys = vec![
+            signer_key,
+            state_key,
+            trader,
+            Pubkey::new_from_array([10u8; 32]),
+            Pubkey::new_from_array([11u8; 32]),
+            Pubkey::new_from_array(params.quote_vault),
+            Pubkey::new_from_array(params.quote_mint),
+            Pubkey::new_from_array(params.token_mint),
             token_program,
             token_program,
         ];
@@ -1471,10 +2125,18 @@ mod tests {
         ];
         let signers = vec![false; 10];
         let writable = vec![false; 10];
-        let mut data = vec![vec![0u8; 165]; 10];
-        data[1] = borsh::to_vec(&state).expect("state bytes");
-        data[3] = token_data(1_000_000);
-        data[4] = token_data(999);
+        let data = vec![
+            vec![],
+            borsh::to_vec(&state).expect("state bytes"),
+            vec![],
+            token_account_data(params.token_mint, trader.to_bytes(), 1_000_000),
+            token_account_data(params.token_mint, trader.to_bytes(), 999),
+            token_account_data(params.quote_mint, state_key.to_bytes(), 1_000_000_000),
+            mint_data(6),
+            mint_data(6),
+            vec![],
+            vec![],
+        ];
         let request = TradeRequest {
             mode: TradeMode::ExactIn,
             input_index: 0,
@@ -1517,6 +2179,7 @@ mod tests {
 
     #[test]
     fn invalid_state_owner_magic_and_short_data_are_rejected() {
+        ensure_syscall_stubs();
         let program_id = Pubkey::new_from_array([42u8; 32]);
         let params = sample_params();
         let (state_key, _) = market_pda(&program_id, &params).expect("pda");
@@ -1561,15 +2224,17 @@ mod tests {
 
     #[test]
     fn auction_swap_reads_clock_sysvar_extends_clock_and_persists_bid() {
+        ensure_syscall_stubs();
         let program_id = Pubkey::new_from_array([42u8; 32]);
         let params = sample_params();
         let mut state = sample_state();
-        let (state_key, _) = market_pda(&program_id, &params).expect("pda");
+        let (state_key, bump) = market_pda(&program_id, &params).expect("pda");
         let signer_key = pipeline_market_signer(&program_id, &state_key);
         state.market_signer = signer_key.to_bytes();
+        state.bump = bump;
         state.auction = active_auction();
         state.auction.highest_bid = 10_000;
-        let system_key = Pubkey::new_from_array([0u8; 32]);
+        let system_key = Pubkey::new_from_array(settlement::SYSTEM_PROGRAM_ID);
         let trader = Pubkey::new_from_array([8u8; 32]);
         let clock_key = Pubkey::from_str_const(CLOCK_SYSVAR_ID);
         let dummy = Pubkey::new_from_array([55u8; 32]);
@@ -1603,7 +2268,7 @@ mod tests {
         signers[0] = true;
         let mut writable = vec![false; 11];
         writable[1] = true;
-        let mut data = vec![vec![0u8; 165]; 11];
+        let mut data = vec![vec![0u8; settlement::TOKEN_ACCOUNT_MIN_LEN]; 11];
         data[1] = borsh::to_vec(&state).expect("state bytes");
         data[10] = clock_data(980);
         let mut extra = vec![PLACE_BID_OP];
@@ -1625,7 +2290,8 @@ mod tests {
             &keys, &owners, &signers, &writable, &data, &program_id, &ix,
         );
         assert_eq!(result, Ok(()));
-        let after = CaptainHookMarketState::try_from_slice(&out[1]).expect("state");
+        let mut slice = out[1].as_slice();
+        let after = CaptainHookMarketState::deserialize(&mut slice).expect("state");
         assert_eq!(after.auction.highest_bid, 10_500);
         assert_eq!(after.auction.highest_bidder, [8u8; 32]);
         assert_eq!(after.auction.end_ts, 1_060);
