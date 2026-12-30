@@ -1,0 +1,31 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Toro Protocol / ToroSOL v2",
+  "slug": "strategy-toro",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "mainnet_references": {
+    "toro_protocol_program": "toroWtvp7DNVwSBp3RiYf3g8yydrmRUgmmvfHkwBbqG",
+    "toro_protocol_alt": "62sN5ruWpmEssLxmfwgvEPpsE9oAcUAhJgtWeDdNahHP",
+    "torosol_v2_immutable": "54LiNvF98vqGxZvwsMtLiHrioJa779hWidbfWUBYaGNC",
+    "torosol_mint": "Gmd2K22WVRjhMH7eFfAWNa2y782zKSgHcgd8Gd457Mzt",
+    "sanctum_stake_pool_program": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "underlying_index_0",
+  "features": [
+    "PR #694 exact escrow/supply appreciating-floor pricing",
+    "Anti-inflation min_initial_wrap guard",
+    "60/40 burn-vs-POL toll waterfall",
+    "PR #1508 SlotReferenceFee dual quadratic repetition ratchet",
+    "Token-2022 TransferFeeConfig net-delta safety"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 5,
+    "percent": "0.05%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}

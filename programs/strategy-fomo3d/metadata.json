@@ -1,0 +1,27 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Fomo3D / Last Bid Wins",
+  "slug": "strategy-fomo3d",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "mainnet_references": {
+    "repo": "https://github.com/staccDOTsol/fomo3d.autist.design",
+    "site": "https://lastbidwins.fun"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "60/30/10 pot/dividends/creator+referrer conserved split",
+    "Q64.64 per-key dividend accumulator",
+    "Record-bid leader tracking and window clock extension",
+    "MIN_BUY_FLOOR anti-dust protection"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}

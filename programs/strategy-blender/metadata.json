@@ -1,0 +1,29 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "BlenderVaults + delta-LP (Lean-Verified)",
+  "slug": "strategy-blender",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "mainnet_references": {
+    "blender_vaults": "8gyrzcYivmXj4itFgTTbXbdnusVUQRQ6AyqhQvqo8XXQ",
+    "blender_venue": "9ENg28pf5XrzQb9syLZyb9VWmUT4widnNyR3aaCN43k7",
+    "blender_binary": "55U6wiXKCSjh8YzN1hmcaag2cEmRKW7NXGVpC15dKwen",
+    "predict_pm_amm": "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "Master delta-neutral split f_LP = L/(L+w_b), f_perp = w_b/(L+w_b)",
+    "Bidirectional Cash-and-Carry split f_spot = L/(L+1), f_perp = 1/(L+1)",
+    "Binary hedge allocation (FUNDING_NEG / OUT_OF_RANGE) and pm-AMM invariant hooks",
+    "340 Lean 4.36.0 theorems in upstream blender-vaults repo (0 sorry)"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}

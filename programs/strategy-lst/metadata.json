@@ -1,0 +1,30 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Permissionless All-LST Router & Multi-LST Basket",
+  "slug": "strategy-lst",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "mainnet_references": {
+    "permissionless_lst_engine": "5f7YRhNMtZxAANQQV4B78keMFGiz8gTvAHA4p3Dj3kLp",
+    "spl_stake_pool_program": "SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy",
+    "sanctum_stake_pool_program": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+    "okx_router_pr": "https://github.com/okxlabs/Web3-DEX-Router-Solana-V1/pull/4",
+    "permissionless_lst_pr": "https://github.com/staccDOTsol/permissionless-lst/pull/1"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "wsol_index_0",
+  "features": [
+    "Mode A: Vanilla SPL / Sanctum Stake Pool single-LST exact ratio + fees",
+    "Mode B: Permissionless Infinity-style Multi-LST basket (zero admin whitelist)",
+    "Token-2022 TransferFeeConfig net quoting",
+    "Attacker-favorable floor rounding and unbacked LST rejection"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 1,
+    "percent": "0.01%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
