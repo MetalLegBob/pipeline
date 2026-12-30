@@ -12,8 +12,8 @@ chart sites integrate Pipeline once and see every new market without per-market 
   taken in SOL, whichever way the trade goes; a strategy can name another mint, and otherwise
   it comes from the input. Every hop of a multi-hop route pays it. Front-ends can add their
   own fee, at a rate the trader signs.
-- **Open listing:** registering a strategy program costs a one-time SOL fee (0.1 SOL on
-  mainnet, 0.01 SOL on devnet). There is no whitelist and no approval step. Markets are free to create.
+- **Open listing:** registering a strategy program costs a one-time SOL fee (currently
+  0.001 SOL on mainnet and 0.01 SOL on devnet). There is no whitelist and no approval step. Markets are free to create.
 - **The trader is protected by the router**, not by trusting strategies: the trader never
   signs for the strategy, never pays more than their input plus the stated fees, and gets
   at least their minimum output or the swap fails.
