@@ -1,0 +1,17 @@
+{
+    "name": "@pipeline-sol/kash-dash-router",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Auth-scoped, realm-of-control Pipeline router dashboard (Cloudflare Worker)",
+    "license": "Apache-2.0",
+    "author": "@staccoverflow (staccDOTsol)",
+    "type": "module",
+    "engines": {
+        "node": ">=22.0.0"
+    },
+    "scripts": {
+        "test": "node --test test/*.test.ts",
+        "dry-run": "wrangler deploy --dry-run --outdir dist",
+        "types": "wrangler types"
+    }
+}
