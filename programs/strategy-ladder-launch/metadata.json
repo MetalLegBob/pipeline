@@ -1,0 +1,34 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Strategy Ladder Launch (ladder-launch / ngu-crank / we-all-eat-wrap / art-launch)",
+  "slug": "strategy-ladder-launch",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "ladder_launch": "5aeHmtp3DeEmvrSQr48JEhnhsjHi8Ahg9FLZPsk1Q7po",
+    "ngu_crank": "8zsAWAkwFycqFt4Zz1cTHWziprM7VHpZ1XVhUNrHQUXw",
+    "we_all_eat_wrap_fork": "4mEQkdKdjZS7q4963gduWRVqtKhkqpWuAr6oh2GUeB35",
+    "art_launch": "6T2rjZXJRE15kUpavwJRCnFSmTsmeJJuWR29gBvG9FPY",
+    "orca_whirlpool_program": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+    "sanctum_stake_pool_program": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "underlying_index_0",
+  "features": [
+    "ladder-launch free-seat Orca Whirlpool ladder with exact conserved tranche splitting",
+    "ngu-crank risk-capped Sanctum stake-pool burner crank with rate and absolute caps",
+    "we-all-eat token-wrap fork deflationary escrow/supply share pricing",
+    "art-launch fixed-price primary mint with conserved creator/protocol royalty split and edition cap",
+    "Exact pipeline-strategy-interface 5 instructions and checked u128 arithmetic"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
