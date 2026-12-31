@@ -197,6 +197,17 @@ impl Env {
         u64::from_le_bytes(data[64..72].try_into().unwrap())
     }
 
+    /// The side a swap pays Pipeline's fee on, from its market's record.
+    pub fn fee_side(&self, accounts: &client::SwapAccounts) -> client::FeeSide {
+        let market = pda::market(&accounts.strategy_program, &accounts.market_state);
+        client::FeeSide::of(&self.market(&market), &accounts.output_mint)
+    }
+
+    /// A router `swap`, paying Pipeline's fee on the side the market's record says.
+    pub fn swap_ix(&self, accounts: &client::SwapAccounts, args: &client::SwapArgs) -> Instruction {
+        client::swap_with_fee_side(accounts, args, self.fee_side(accounts))
+    }
+
     pub fn market(&self, market: &Pubkey) -> client::Market {
         client::decode_market(&self.account_data(market)).expect("market account")
     }

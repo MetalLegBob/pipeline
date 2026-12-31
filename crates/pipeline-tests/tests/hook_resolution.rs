@@ -128,7 +128,9 @@ fn world_with(
         &TOKEN_2022,
         FEE_BPS,
     );
-    env.send(&[ix], &[&creator]).expect("create_market");
+    // Some random addresses take more than the default 200,000 to derive.
+    env.send(&[compute_limit(), ix], &[&creator])
+        .expect("create_market");
     let pool = cp_pool(&mint_a, &mint_b, FEE_BPS);
     let market = CpMarket {
         pool,
@@ -218,14 +220,18 @@ fn world_with(
 /// transfers need more than the default 200,000 compute units.
 fn send_swap(w: &mut World, ix: Instruction) -> TxResult {
     let table = w.table.clone();
+    send_v0(&mut w.env, &[compute_limit(), ix], &[&w.trader], &[table])
+}
+
+/// A limit of 400,000 compute units.
+fn compute_limit() -> Instruction {
     let mut limit = vec![2u8];
     limit.extend_from_slice(&400_000u32.to_le_bytes());
-    let budget = Instruction::new_with_bytes(
+    Instruction::new_with_bytes(
         client::pubkey!("ComputeBudget111111111111111111111111111111"),
         &limit,
         vec![],
-    );
-    send_v0(&mut w.env, &[budget, ix], &[&w.trader], &[table])
+    )
 }
 
 struct ResolvedSwap {
