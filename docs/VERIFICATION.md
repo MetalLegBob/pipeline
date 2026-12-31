@@ -18,6 +18,7 @@ possible input; every account-level property passes its tests against the real r
 | Tool | What it gives | Where |
 |---|---|---|
 | **Kani** (model checker) | A proof for every input of the Rust code itself | `programs/pipeline-strategy-interface/src/bok_kani/` |
+| **Lean 4** (proof assistant) | A proof for every input, checked by Lean's small kernel, of the fees and the whole of settlement in all four fee arrangements, from definitions that follow the Rust line by line | `programs/pipeline-strategy-interface/proofs/Settlement.lean` |
 | **Z3** (SMT solver) | A proof for every 64-bit input of the fee arithmetic, modelled step by step including each overflow check | `programs/pipeline-strategy-interface/proofs/fee_maths_z3.py` |
 | **Proptest** | Thousands of random inputs against the real functions | `programs/pipeline-strategy-interface/tests/bok_prop_*.rs`, `crates/pipeline-tests/tests/bok_prop_*.rs` |
 | **LiteSVM** | Transactions against the compiled router | `crates/pipeline-tests/tests/bok_*.rs` |
@@ -30,12 +31,20 @@ the full 64-bit range, so the fee rounding is proven with Z3 over the integers i
 the Kani proofs of `settle` use the fee function's proven contract. Those full-domain Kani
 harnesses stay in the code behind `--cfg kani_full`; their bounded versions run by default.
 
+The Lean proofs need no such split: for every input they show the fee is exactly 0.25%
+rounded up and never 0, that splitting a trade never lowers it, that `amount_for_budget` finds
+the largest affordable amount, and that every settled swap charges for all the trader parted
+with, delivers their minimum after fees taken in the output, and never spends more than
+`max_total_spend`. Their definitions were compared with the compiled Rust on 1,200,000 random
+cases, with no difference.
+
 Run them:
 
 ```sh
 cargo kani -p pipeline-strategy-interface -Z unstable-options -Z stubbing   # 51 proofs, several minutes
 python -m venv /tmp/z3 && /tmp/z3/bin/pip install z3-solver
 /tmp/z3/bin/python programs/pipeline-strategy-interface/proofs/fee_maths_z3.py  # 13 proofs, ~6 s
+(cd programs/pipeline-strategy-interface/proofs && lean Settlement.lean)        # with elan; ~2 s
 cargo test -p pipeline-strategy-interface -p pipeline-tests                  # Proptest + LiteSVM
 ```
 

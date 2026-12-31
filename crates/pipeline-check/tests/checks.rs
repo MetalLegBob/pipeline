@@ -372,3 +372,34 @@ fn every_direction_and_size_is_measured() {
         assert_eq!(case["refused_by"], "router", "{case}");
     }
 }
+
+/// Tokens that can be bought and never sold must not pass as "nothing to sell back yet".
+#[test]
+fn a_market_that_never_takes_its_token_back_warns() {
+    let mut env = Env::new();
+    let market = evil_market(&mut env);
+    let report = check_market(&env.svm, market.market, &options_with_extra(12));
+    println!("{}", report.to_text());
+    assert_statuses(
+        &report,
+        &[("quotes", Status::Warn), ("round_trip", Status::Warn)],
+    );
+    let quotes = &report.check("quotes").unwrap().message;
+    assert!(quotes.contains("1→0 can't be quoted at all"), "{quotes}");
+    let trip = &report.check("round_trip").unwrap().message;
+    assert!(trip.contains("could not sell straight back"), "{trip}");
+}
+
+/// Nor may a market that takes back small sells only: buys still work after the refused
+/// sell, so the buy didn't end trading and no smaller one is tried in its place.
+#[test]
+fn a_market_that_refuses_larger_sells_warns() {
+    let mut env = Env::new();
+    let market = evil_market(&mut env);
+    let report = check_market(&env.svm, market.market, &options_with_extra(13));
+    println!("{}", report.to_text());
+    assert_statuses(
+        &report,
+        &[("quotes", Status::Warn), ("round_trip", Status::Warn)],
+    );
+}

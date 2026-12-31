@@ -36,3 +36,6 @@ proptest = "1"
 solana-message = "=4.6.0"
 # A recent slot for creating lookup tables through the real program.
 solana-slot-hashes = "3.2.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

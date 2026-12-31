@@ -590,7 +590,7 @@ fn run_checks(mut prepared: Prepared, results: &mut Results) {
         .collect();
     check_resolve_accounts(p, &table, results);
     check_transaction_size(p, &table, results);
-    check_quotes(p, &table, results);
+    check_quotes(p, &mut quotes, &table, results);
     let swaps = check_quote_matches_swap(p, &mut quotes, &table, results);
     check_min_out(p, &swaps, results);
     check_determinism(p, &mut quotes, results);
@@ -1492,11 +1492,63 @@ fn quote_json(row: &QuoteRow) -> Value {
     })
 }
 
-fn check_quotes(p: &Prepared, table: &[QuoteRow], results: &mut Results) {
+/// A quote refused for a reason no market state excuses: running out of compute or
+/// answering malformed data. A strategy refusing a trade (closed, not open yet, empty) may
+/// be deliberate.
+fn is_defect(error: &str) -> bool {
+    out_of_compute_text(error) || error.contains("malformed")
+}
+
+fn out_of_compute_text(error: &str) -> bool {
+    error.contains("exceeded CUs meter") || error.contains("ComputationalBudgetExceeded")
+}
+
+/// Whether a refused exact-in quote works as soon as someone has bought its input from the
+/// market. A market that starts out holding everything it sells has nothing to take back
+/// until then, so refusing is right; a market that never takes it back stays refused here.
+fn works_after_buying(p: &Prepared, quotes: &mut QuoteVm, case: &Case) -> bool {
+    if case.mode != TradeMode::ExactIn {
+        return false;
+    }
+    let mut buys = vec![];
+    if p.record.supports_exact_out {
+        buys.push((TradeMode::ExactOut, case.amount));
+    }
+    // Largest first: it has to release at least what the case sells.
+    let sizes = p.exact_in_sizes(case.output);
+    buys.extend(sizes.iter().rev().map(|(_, a)| (TradeMode::ExactIn, *a)));
+    buys.into_iter().any(|(mode, amount)| {
+        let buy = Case {
+            input: case.output,
+            output: case.input,
+            mode,
+            label: "buy first".into(),
+            amount,
+        };
+        let Some((after, _)) = buy_once(p, quotes, &p.trader(), &buy) else {
+            return false;
+        };
+        QuoteVm::new(&after, p)
+            .is_ok_and(|mut quotes| quotes.quote(&after, p, case, None).ok().is_some())
+    })
+}
+
+fn check_quotes(p: &Prepared, quotes: &mut QuoteVm, table: &[QuoteRow], results: &mut Results) {
     const ID: &str = "quotes";
     // Dust may legitimately fail to quote; it has its own check.
     let sized: Vec<&QuoteRow> = table.iter().filter(|r| r.case.label != "dust").collect();
-    let failed: Vec<&&QuoteRow> = sized.iter().filter(|r| r.attempt.ok().is_none()).collect();
+    let mut failed: Vec<&QuoteRow> = sized
+        .iter()
+        .copied()
+        .filter(|r| r.attempt.ok().is_none())
+        .collect();
+    let mut nothing_sold_yet: Vec<&QuoteRow> = vec![];
+    if failed.len() < sized.len() {
+        (nothing_sold_yet, failed) = failed.into_iter().partition(|row| {
+            !is_defect(&row.attempt.error().unwrap_or_default())
+                && works_after_buying(p, quotes, &row.case)
+        });
+    }
     let max_units = sized
         .iter()
         .filter_map(|r| r.attempt.ok().map(|(_, q)| q.compute_units))
@@ -1506,14 +1558,18 @@ fn check_quotes(p: &Prepared, table: &[QuoteRow], results: &mut Results) {
         "quote_compute_limit": p.options.quote_compute_limit,
         "max_quote_compute_units": max_units,
         "quotes": table.iter().map(quote_json).collect::<Vec<_>>(),
+        "refused_until_bought": nothing_sold_yet.iter().map(|r| r.case.name()).collect::<Vec<_>>(),
     });
     let dead_directions: Vec<String> = p
         .directions()
         .into_iter()
         .filter(|(i, o)| {
-            !sized
+            let mut rows = sized
                 .iter()
-                .any(|r| r.case.input == *i && r.case.output == *o && r.attempt.ok().is_some())
+                .filter(|r| r.case.input == *i && r.case.output == *o)
+                .peekable();
+            rows.peek().is_none()
+                || rows.all(|r| failed.iter().any(|f| f.case.name() == r.case.name()))
         })
         .map(|(i, o)| format!("{i}→{o}"))
         .collect();
@@ -1527,16 +1583,10 @@ fn check_quotes(p: &Prepared, table: &[QuoteRow], results: &mut Results) {
             )
         })
         .unwrap_or_default();
-    let out_of_compute = |error: &str| {
-        error.contains("exceeded CUs meter") || error.contains("ComputationalBudgetExceeded")
-    };
-    // Running out of compute or answering malformed data is always a defect; a strategy
-    // refusing a trade (closed, not open yet, empty) may be deliberate.
-    let defective = failed.iter().any(|r| {
-        let error = r.attempt.error().unwrap_or_default();
-        out_of_compute(&error) || error.contains("malformed")
-    });
-    let compute_hint = if out_of_compute(&first_error) {
+    let defective = failed
+        .iter()
+        .any(|r| is_defect(&r.attempt.error().unwrap_or_default()));
+    let compute_hint = if out_of_compute_text(&first_error) {
         format!(
             " Quotes must fit integrators' {} compute-unit cap.",
             p.options.quote_compute_limit
@@ -1578,6 +1628,19 @@ fn check_quotes(p: &Prepared, table: &[QuoteRow], results: &mut Results) {
                 "{} of {} quotes failed.{directions} First failure: {first_error}.{compute_hint}",
                 failed.len(),
                 sized.len()
+            ),
+            details,
+        );
+    } else if !nothing_sold_yet.is_empty() {
+        results.add(
+            ID,
+            Status::Pass,
+            format!(
+                "{} of {} quotes succeeded through pipeline-quoter. The other {} sell more than anyone has bought from the market yet, and work once someone has (first: {}).",
+                sized.len() - nothing_sold_yet.len(),
+                sized.len(),
+                nothing_sold_yet.len(),
+                nothing_sold_yet[0].case.name(),
             ),
             details,
         );
@@ -2172,115 +2235,193 @@ fn check_exact_out_refund(
     }
 }
 
+/// Runs `buy` for `trader` in a clone of the market's state and returns the state after it,
+/// or `None` if the market refuses it.
+fn buy_once(
+    p: &Prepared,
+    quotes: &mut QuoteVm,
+    trader: &Keypair,
+    buy: &Case,
+) -> Option<(LiteSVM, client::SwapResult)> {
+    let attempt = quotes.quote(&p.base, p, buy, Some(trader.pubkey()));
+    let resolved = attempt.resolved.as_ref().ok()?;
+    // The quote, when there is one, gives the amounts hooks may be keyed on.
+    let quote = attempt.quote.as_ref().and_then(|q| q.as_ref().ok());
+    let amount_in = match buy.mode {
+        TradeMode::ExactIn => buy.amount,
+        TradeMode::ExactOut => quote?.amount_in,
+    };
+    let budget = fees::max_total_spend(amount_in, 0).unwrap_or(u64::MAX);
+    let mut svm = p.funded_clone(trader, buy.input, buy.output, budget).ok()?;
+    let args = swap_args(buy, quote, amount_in, 0, &p.options.extra);
+    let run = run_swap(
+        &mut svm,
+        p,
+        trader,
+        buy.input,
+        buy.output,
+        &args,
+        &resolved.accounts,
+        quote,
+    );
+    run.outcome.ok().map(|result| (svm, result))
+}
+
+/// A buy, and the attempt to sell everything it bought straight back.
+struct RoundTrip {
+    /// The exact-in size of the buy.
+    amount: u64,
+    bought: client::SwapResult,
+    /// What the trader kept of the purchase.
+    kept: u64,
+    sold: Result<client::SwapResult, String>,
+    /// The buy ended trading: after it the market refuses further buys of any size too.
+    closed: bool,
+}
+
+/// Buys with `amount` of mint `first` and sells the purchase back. `None` if the buy fails
+/// or buys nothing.
+fn round_trip(
+    p: &Prepared,
+    quotes: &mut QuoteVm,
+    (first, second): (usize, usize),
+    amount: u64,
+) -> Option<RoundTrip> {
+    let trader = p.trader();
+    let buy = Case {
+        input: first,
+        output: second,
+        mode: TradeMode::ExactIn,
+        label: "medium".into(),
+        amount,
+    };
+    let (mut svm, bought) = buy_once(p, quotes, &trader, &buy)?;
+    let kept = kept(&bought, &p.mints[second].address);
+    if kept == 0 {
+        return None;
+    }
+    // Sell everything the trader kept, paying Pipeline's fee out of it when the sell pays
+    // it in its input.
+    let sell_amount = match p.view.fee_side(&p.mints[first].address) {
+        client::FeeSide::Output => kept,
+        client::FeeSide::Input => fees::amount_for_budget(kept, 0),
+    };
+    let sell = Case {
+        input: second,
+        output: first,
+        mode: TradeMode::ExactIn,
+        label: "everything bought".into(),
+        amount: sell_amount,
+    };
+    let mut closed = false;
+    let sold = match QuoteVm::new(&svm, p) {
+        Ok(mut after) => {
+            after.set_clock_from(&svm);
+            let attempt = after.quote(&svm, p, &sell, Some(trader.pubkey()));
+            let sold = match &attempt.resolved {
+                Ok(resolved) => {
+                    let args = swap_args(&sell, None, sell_amount, 0, &p.options.extra);
+                    let sell_quote = attempt.quote.as_ref().and_then(|q| q.as_ref().ok());
+                    run_swap(
+                        &mut svm,
+                        p,
+                        &trader,
+                        second,
+                        first,
+                        &args,
+                        &resolved.accounts,
+                        sell_quote,
+                    )
+                    .outcome
+                }
+                Err(error) => Err(format!("account resolution failed: {error}")),
+            };
+            // A failed swap changed nothing, so `svm` still holds the state after the buy.
+            closed = sold.is_err()
+                && p.exact_in_sizes(first).into_iter().all(|(label, amount)| {
+                    let again = Case {
+                        label,
+                        amount,
+                        ..buy.clone()
+                    };
+                    after.quote(&svm, p, &again, None).ok().is_none()
+                });
+            sold
+        }
+        Err(error) => Err(error),
+    };
+    Some(RoundTrip {
+        amount,
+        bought,
+        kept,
+        sold,
+        closed,
+    })
+}
+
 fn check_round_trip(p: &Prepared, quotes: &mut QuoteVm, results: &mut Results) {
     const ID: &str = "round_trip";
     let mut trips = vec![];
     let mut warnings = vec![];
+    let mut notes = vec![];
     // Both orders of every pair: free profit can exist in one direction only.
     for (first, second) in p.directions() {
-        let Some(amount) = p.medium(first) else {
+        let Some(medium) = p.medium(first) else {
             continue;
         };
-        let trader = p.trader();
-        let buy = Case {
-            input: first,
-            output: second,
-            mode: TradeMode::ExactIn,
-            label: "medium".into(),
-            amount,
-        };
-        let attempt = quotes.quote(&p.base, p, &buy, Some(trader.pubkey()));
-        let Ok(resolved) = attempt.resolved.as_ref() else {
-            continue;
-        };
-        let budget = fees::max_total_spend(amount, 0).unwrap_or(u64::MAX);
-        let Ok(mut svm) = p.funded_clone(&trader, first, second, budget) else {
-            continue;
-        };
-        let args = swap_args(&buy, None, amount, 0, &p.options.extra);
-        // The quote, when there is one, gives the amounts hooks may be keyed on.
-        let buy_quote = attempt.quote.as_ref().and_then(|q| q.as_ref().ok());
-        let bought = run_swap(
-            &mut svm,
-            p,
-            &trader,
-            first,
-            second,
-            &args,
-            &resolved.accounts,
-            buy_quote,
-        );
-        let Ok(bought_result) = bought.outcome.clone() else {
-            continue;
-        };
-        let (first_mint, second_mint) = (p.mints[first].address, p.mints[second].address);
-        let bought_kept = kept(&bought_result, &second_mint);
-        if bought_kept == 0 {
-            continue;
-        }
-        // Sell everything the trader kept, paying Pipeline's fee out of it when the sell
-        // pays it in its input.
-        let sell_amount = match p.view.fee_side(&first_mint) {
-            client::FeeSide::Output => bought_kept,
-            client::FeeSide::Input => fees::amount_for_budget(bought_kept, 0),
-        };
-        let sell = Case {
-            input: second,
-            output: first,
-            mode: TradeMode::ExactIn,
-            label: "everything bought".into(),
-            amount: sell_amount,
-        };
-        let sold = match QuoteVm::new(&svm, p) {
-            Ok(mut after) => {
-                after.set_clock_from(&svm);
-                let attempt = after.quote(&svm, p, &sell, Some(trader.pubkey()));
-                match &attempt.resolved {
-                    Ok(resolved) => {
-                        let args = swap_args(&sell, None, sell_amount, 0, &p.options.extra);
-                        let sell_quote = attempt.quote.as_ref().and_then(|q| q.as_ref().ok());
-                        run_swap(
-                            &mut svm,
-                            p,
-                            &trader,
-                            second,
-                            first,
-                            &args,
-                            &resolved.accounts,
-                            sell_quote,
-                        )
-                        .outcome
-                    }
-                    Err(error) => Err(format!("account resolution failed: {error}")),
-                }
+        // A buy can take the last of what a market sells and end trading there, for buyers
+        // as much as sellers. That says nothing about selling back while it trades, so try
+        // smaller buys. If buys still work and only the sell is refused, it counts as is.
+        let mut closing: Option<RoundTrip> = None;
+        let mut chosen = None;
+        for divisor in [1, 10, 100, 1_000, 10_000] {
+            let Some(trip) = round_trip(p, quotes, (first, second), medium / divisor) else {
+                break;
+            };
+            if !trip.closed {
+                chosen = Some(trip);
+                break;
             }
-            Err(error) => Err(error),
+            closing.get_or_insert(trip);
+        }
+        let route = format!("{first}→{second}→{first}");
+        if let (Some(closing), Some(chosen)) = (&closing, &chosen) {
+            notes.push(format!(
+                "{route}: a buy with {} ends trading, so {} was used",
+                closing.amount, chosen.amount
+            ));
+        }
+        let Some(trip) = chosen.or(closing) else {
+            continue;
         };
-        let put_in = bought_result.net_sent + input_side_fee(&bought_result, &first_mint);
-        match &sold {
+        let first_mint = p.mints[first].address;
+        let (bought, sold) = (&trip.bought, &trip.sold);
+        let put_in = bought.net_sent + input_side_fee(bought, &first_mint);
+        match sold {
             Err(error) => warnings.push(format!(
-                "{first}→{second}→{first}: bought {bought_kept} but could not sell straight back: {error}",
+                "{route}: bought {} but could not sell straight back: {error}",
+                trip.kept
             )),
             Ok(result) if kept(result, &first_mint) > put_in => warnings.push(format!(
-                "{first}→{second}→{first}: put in {put_in} (with Pipeline's fees) and got {} back, a free profit",
+                "{route}: put in {put_in} (with Pipeline's fees) and got {} back, a free profit",
                 kept(result, &first_mint)
             )),
-            Ok(result) if result.received > bought_result.net_sent => warnings.push(format!(
-                "{first}→{second}→{first}: put in {} before Pipeline's fees and got {} back, a profit for anyone calling the strategy directly",
-                bought_result.net_sent, result.received
+            Ok(result) if result.received > bought.net_sent => warnings.push(format!(
+                "{route}: put in {} before Pipeline's fees and got {} back, a profit for anyone calling the strategy directly",
+                bought.net_sent, result.received
             )),
             Ok(_) => {}
         }
         trips.push(json!({
-            "route": format!("{first}→{second}→{first}"),
-            "put_in": bought_result.net_sent,
-            "pipeline_fees": bought_result.pipeline_fee + sold.as_ref().map_or(0, |r| r.pipeline_fee),
-            "intermediate": bought_kept,
+            "route": route,
+            "put_in": bought.net_sent,
+            "pipeline_fees": bought.pipeline_fee + sold.as_ref().map_or(0, |r| r.pipeline_fee),
+            "intermediate": trip.kept,
             "got_back": sold.as_ref().ok().map(|r| kept(r, &first_mint)),
             "error": sold.as_ref().err(),
         }));
     }
-    let details = json!({ "trips": trips });
+    let details = json!({ "trips": trips, "notes": notes });
     if trips.is_empty() {
         results.add(
             ID,
@@ -2289,15 +2430,14 @@ fn check_round_trip(p: &Prepared, quotes: &mut QuoteVm, results: &mut Results) {
             details,
         );
     } else if warnings.is_empty() {
-        results.add(
-            ID,
-            Status::Pass,
-            format!(
-                "In {} pair(s), buying and immediately selling back returned less than was put in.",
-                trips.len()
-            ),
-            details,
+        let mut message = format!(
+            "In {} pair(s), buying and immediately selling back returned less than was put in.",
+            trips.len()
         );
+        if !notes.is_empty() {
+            message = format!("{message} {}.", notes.join("; "));
+        }
+        results.add(ID, Status::Pass, message, details);
     } else {
         results.add(
             ID,

@@ -61,6 +61,30 @@ pub enum Behaviour {
     /// output account using the market signer, which works only if the market PDA is
     /// the output mint's Token-2022 permanent delegate.
     PullOutputAsDelegate = 11,
+    /// Sells mint B but refuses, in quotes and swaps, ever to take any back.
+    RefuseSells = 12,
+    /// Takes mint B back only up to [`SELL_LIMIT`] at a time.
+    LimitSells = 13,
+}
+
+/// The most mint B a [`Behaviour::LimitSells`] trade may sell.
+pub const SELL_LIMIT: u64 = 100_000;
+/// The error of a sell refused by [`Behaviour::RefuseSells`] or [`Behaviour::LimitSells`].
+pub const SELL_REFUSED: u32 = 7_779;
+
+fn check_sell(request: &psi::TradeRequest) -> ProgramResult {
+    let behaviour = request.extra.first().copied().unwrap_or(0);
+    let limit = if behaviour == Behaviour::RefuseSells as u8 {
+        0
+    } else if behaviour == Behaviour::LimitSells as u8 {
+        SELL_LIMIT
+    } else {
+        u64::MAX
+    };
+    if request.input_index == 1 && request.amount > limit {
+        return Err(ProgramError::Custom(SELL_REFUSED));
+    }
+    Ok(())
 }
 
 /// `info_mode` values that attack the setup payer or other accounts during setup.
@@ -124,6 +148,7 @@ pub fn process_instruction(
                 set_return_data(&borsh::to_vec(&quote).unwrap());
                 return Ok(());
             }
+            check_sell(&request)?;
             let behaviour = request.extra.first().copied().unwrap_or(0);
             let mut out = request.amount;
             if behaviour == Behaviour::QuoteLies as u8 {
@@ -694,6 +719,7 @@ fn swap<'a>(
         return Err(ProgramError::InvalidArgument);
     }
     let amount = request.amount_sent;
+    check_sell(&request.trade)?;
 
     let pay = |to: &AccountInfo<'a>, amount: u64| {
         token_transfer(

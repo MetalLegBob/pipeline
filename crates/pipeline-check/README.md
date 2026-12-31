@@ -139,13 +139,13 @@ it works but integrators or traders should know something.
 | `mint_extensions` | No extension stops trading (extensions are listed) | Accounts start frozen, the mint is non-transferable, or a hook's program or account list is missing | — |
 | `resolve_accounts` | Resolution completes within 4 rounds for every case | It fails for some sizes | It fails for every size in some direction |
 | `transaction_size` | One swap plus a compute-limit instruction fits in 1,232 bytes | It needs a v0 transaction with a lookup table | More than 64 accounts, or too big even with a lookup table |
-| `quotes` | Every non-dust quote succeeds | Some fail, or the strategy refuses every quote (expected for closed or not-yet-open markets) | Every quote fails and at least one ran out of the quote compute cap or returned malformed data |
+| `quotes` | Every non-dust quote succeeds, or is refused only until someone has bought that much from the market (the check buys it in a copy and quotes again; `details.refused_until_bought` lists them) | Some fail, or the strategy refuses every quote (expected for closed or not-yet-open markets) | Every quote fails and at least one ran out of the quote compute cap or returned malformed data |
 | `quote_matches_swap` | Each swap's `net_sent`, Pipeline fee and fee mint from the router, what the trader keeps of the output (all of `received`, less Pipeline's fee when the market takes it in the output), and the trader's balance changes, equal the quote | — | Any difference, or a quoted trade whose swap fails |
 | `min_out_enforced` | Swapping with `min_amount_out = quote + 1` fails in every direction | — | It succeeds |
 | `determinism` | The same quote twice agrees, and two traders get the anonymous quote. Clock-dependent pricing is noted, not judged | Quotes depend on the trader (allowed) | The same quote in the same state differs |
 | `compute` | Router swaps stay under `compute_warn_units` (the strategy's share is shown) | Above it | A swap runs out of the 1.4M maximum |
 | `exact_out_refund` | Allowing twice the quoted input, the strategy keeps only what the quote needs and the fee is charged on that | — | It keeps more, or the swap fails |
-| `round_trip` | Buying and immediately selling back returns less than was put in | It returns more than was put in (with or without Pipeline's fee, since direct calls skip the fee), or the purchase can't be sold back | — |
+| `round_trip` | Buying and immediately selling back returns less than was put in. If the buy ends trading for buyers and sellers alike (it took the last of what was for sale), a smaller one is tried and the message says so | It returns more than was put in (with or without Pipeline's fee, since direct calls skip the fee), or the purchase can't be sold back | — |
 | `dust_and_zero` | Zero input quotes no output and can't be swapped; 1-unit swaps fail cleanly or deliver the quote | A 1-unit swap delivers something other than its quote | Output quoted or delivered for zero input |
 
 ## Report JSON (`pipeline-check-report/1`)

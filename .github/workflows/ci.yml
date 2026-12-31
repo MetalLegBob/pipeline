@@ -77,6 +77,14 @@ jobs:
           python -m venv /tmp/z3
           /tmp/z3/bin/pip install --quiet z3-solver
           /tmp/z3/bin/python programs/pipeline-strategy-interface/proofs/fee_maths_z3.py
+      - name: Lean proofs of settlement
+        # A gap in a proof is only a warning to Lean, so look for its axiom.
+        working-directory: programs/pipeline-strategy-interface/proofs
+        run: |
+          set -o pipefail
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          ~/.elan/bin/lean Settlement.lean | tee /tmp/lean.log
+          if grep -q sorryAx /tmp/lean.log; then exit 1; fi
       - name: Cache Kani
         uses: actions/cache@v4
         with:

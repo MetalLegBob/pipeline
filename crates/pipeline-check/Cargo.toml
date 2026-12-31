@@ -1,6 +1,6 @@
 [package]
 name = "pipeline-check"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Self-service quality checks for Pipeline strategy markets, run in a local Solana VM"
