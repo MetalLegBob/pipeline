@@ -12,7 +12,7 @@ It holds no keys or funds, and everything it serves can be rebuilt from the chai
 
 | Cluster | Hosted API |
 |---|---|
-| Mainnet (early testing) | <https://api.pipelinesol.com> |
+| Mainnet | <https://api.pipelinesol.com> |
 | Devnet | <https://pipeline-devnet.up.railway.app> |
 
 Both serve the same endpoints. `GET /` returns the `cluster` you are talking to.

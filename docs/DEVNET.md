@@ -10,7 +10,8 @@ constant-product pool) that anyone can create markets on.
 | Listing fee | 0.01 devnet SOL, once per strategy program |
 | Swap fee | 0.25% of every swap through the router, taken in the market's fee mint (SOL on a SOL market) when that is what the trade pays out, and otherwise from the input |
 
-Devnet programs can be upgraded or reset without notice while Pipeline is pre-release.
+Pipeline is also live on mainnet, with the router at the same address (see the
+[README](../README.md#live-on-mainnet)). Devnet programs can be upgraded or reset without notice.
 
 ## 1. Make your first swap (5 minutes)
 

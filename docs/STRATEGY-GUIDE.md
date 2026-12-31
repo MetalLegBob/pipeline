@@ -106,7 +106,7 @@ Pipeline distributes swaps and market creation only. Its SDK, metadata and hoste
 ## 6. Registering and creating markets
 
 1. Deploy your program with the upgradeable loader.
-2. **Register** it with the router's `register_strategy`, signed by the program's upgrade authority. This pays the one-time listing fee (0.01 SOL on devnet). An immutable program registers by signing through a CPI with its own `["pipeline-register"]` PDA (see `forward_to_router` in the hostile test strategy). Upgrades are free; your registration persists.
+2. **Register** it with the router's `register_strategy`, signed by the program's upgrade authority. This pays the one-time listing fee (0.001 SOL on mainnet, 0.01 SOL on devnet). An immutable program registers by signing through a CPI with its own `["pipeline-register"]` PDA (see `forward_to_router` in the hostile test strategy). Upgrades are free; your registration persists.
 3. **Create markets through the router, or record them straight after creating them** (below).
 4. Point your registration at a **metadata JSON file** (`update_metadata` changes it).
 

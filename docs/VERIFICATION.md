@@ -64,7 +64,7 @@ solana-verify get-program-hash -u <cluster> PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXid
 ```
 
 The last two hashes match when the deployed router was built from the commit you checked
-out. The router on devnet is built from tag `v0.8.0`, with hash
+out. The router on mainnet and devnet is built from tag `v0.8.0`, with hash
 `7025f6279815d5d077c0fcdcf8beaf0b0a24d08cb3c5b88f540513f5246bd87f`. The Docker image and platform tools are pinned in `programs/Cargo.toml`
 (`[workspace.metadata.cli]` and `[workspace.metadata.solana]`).
 
@@ -81,9 +81,9 @@ Two things keep the bytes stable:
 Local builds on macOS are reproducible among themselves but differ from Linux builds, so
 the Docker build is the reference.
 
-The mainnet router was deployed from this Docker build, and its upgrade authority
-will publish a verification record so [OtterSec's verified builds](https://verify.osec.io)
-can confirm it independently. OtterSec covers mainnet only; on devnet, compare the hashes
+The mainnet router was deployed from this Docker build, and
+[OtterSec's verified builds](https://verify.osec.io/status/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34)
+confirms it independently. OtterSec covers mainnet only; on devnet, compare the hashes
 yourself as above.
 
 ## The properties

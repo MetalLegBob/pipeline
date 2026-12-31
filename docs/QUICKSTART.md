@@ -1,6 +1,6 @@
 # Quick start: your first Pipeline strategy
 
-This takes you from an empty folder to a strategy that is registered, has a market, and trades through Pipeline. It covers your machine first, then devnet once Pipeline is deployed there (see `docs/DEVNET.md` for status).
+This takes you from an empty folder to a strategy that is registered, has a market, and trades through Pipeline. It covers your machine first, then devnet. Pipeline is live on both devnet and mainnet, with the router at the same address.
 
 You need:
 - Rust;
@@ -80,6 +80,8 @@ Pipeline is live on devnet ([`DEVNET.md`](DEVNET.md)):
    ```
 
    Put the report's URL and SHA-256 in your metadata's `conformance`.
+
+**On mainnet** the steps are the same, for real SOL: deploy your program, register it (the listing fee is 0.001 SOL there), create your market through the router and check it with `--url mainnet`. The project's script is written for devnet, so read it through before you adapt it.
 
 ## Where to read next
 

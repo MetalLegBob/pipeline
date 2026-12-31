@@ -18,21 +18,24 @@ chart sites integrate Pipeline once and see every new market without per-market 
   signs for the strategy, never pays more than their input plus the stated fees, and gets
   at least their minimum output or the swap fails.
 
-> **Status: live on devnet, and in early testing on mainnet.** The router is at the same address
-> on both, and is still upgradeable. Its maths is formally verified
+> **Status: live on mainnet** and devnet, at the same address on both. The router is still
+> upgradeable. Its maths is formally verified
 > ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)) and it has been security-audited
 > ([`docs/SECURITY-AUDIT.md`](docs/SECURITY-AUDIT.md)) with automated auditors; no outside firm
 > has audited it by hand.
 > Packages: `@pipeline-sol/sdk` on npm; `pipeline-strategy-interface`, `pipeline-client`,
 > `pipeline-events`, `pipeline-quoter`, `pipeline-check` and `pipeline-cpi` on crates.io.
 
-## Live on devnet
+## Live on mainnet
 
-| | Address |
-|---|---|
-| Router | [`PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34`](https://orbmarkets.io/address/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34/history?cluster=devnet) |
-| Hosted API | <https://pipeline-devnet.up.railway.app> ([`docs/API.md`](docs/API.md)). For mainnet, use <https://api.pipelinesol.com> |
-| Example strategy (constant product) | [`yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx`](https://orbmarkets.io/address/yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx/history?cluster=devnet) |
+| | Mainnet | Devnet |
+|---|---|---|
+| Router | [`PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34`](https://orbmarkets.io/address/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34/history) | [the same address](https://orbmarkets.io/address/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34/history?cluster=devnet) |
+| Hosted API ([`docs/API.md`](docs/API.md)) | <https://api.pipelinesol.com> | <https://pipeline-devnet.up.railway.app> |
+| Listing fee, once per strategy program | 0.001 SOL | 0.01 SOL |
+| Example strategy (constant product) | | [`yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx`](https://orbmarkets.io/address/yRptCdde1du1JYR2DcNFtLC1fkp5Asd6rE3XSvZoUFx/history?cluster=devnet) |
+
+The mainnet router is a [verified build](https://verify.osec.io/status/PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34) of this repository.
 
 [`docs/DEVNET.md`](docs/DEVNET.md) gets you from nothing to a swap through the router on
 devnet in a few minutes.
