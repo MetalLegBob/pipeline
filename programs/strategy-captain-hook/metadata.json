@@ -1,0 +1,34 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Captain Hook (captainhook.fun / plague)",
+  "slug": "strategy-captain-hook",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "transfer_hook_program": "VwcGiFProGtfYLKsDpJuxZoYMFZpuZ1XT6MGmBd9AwU",
+    "thooook_mint": "XEEu6i2pqjsZn63spYuyDCd5yizaE1pJ7iPbNPW1oMo",
+    "whirlpool": "9zST8JLNeJXH518mDmAQRiKfYtoG8AymytyoEK8pkdfa",
+    "site": "https://captainhook.fun",
+    "alias": "plague"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "Live Pinocchio TransferHook VwcGiFProGtfYLKsDpJuxZoYMFZpuZ1XT6MGmBd9AwU accounting",
+    "XEEu/THOOOK mint XEEu6i2pqjsZn63spYuyDCd5yizaE1pJ7iPbNPW1oMo paired with quote mint",
+    "Whirlpool 9zST8JLNeJXH518mDmAQRiKfYtoG8AymytyoEK8pkdfa liquidity reference",
+    "Holder-gate policy check on pre-existing token balance threshold",
+    "Hook-aware buy/sell quoting with ceil-bps net tax deduction",
+    "English hook auctions with min_bid_increment_bps and anti-snipe extend_window_secs / extend_secs",
+    "Exact pipeline-strategy-interface 5 instructions and zero unwrap panics in production"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent"
+  }
+}
