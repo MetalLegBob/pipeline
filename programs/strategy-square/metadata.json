@@ -1,0 +1,67 @@
+{
+  "schema": "pipeline-strategy-metadata/1",
+  "name": "SQUARE x r-freestacc x FOMO Capital Tower x HoloSol",
+  "slug": "strategy-square",
+  "description": "Pipeline strategy uniting the $SQUARE quadratic anti-cabal Token-2022 transfer-tax/floor model, r-freestacc Sanctum LST fair-ordering funding hook, fomox402 agent-payable last-bidder-wins auction state, HoloSol versioned Merkle-root LP contribution snapshot verifier, and an explicit conserved 10 bps stacc protocol rake applied inside both quote and swap.",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "category": "amm",
+  "tags": [
+    "square",
+    "r-freestacc",
+    "sanctum",
+    "lst",
+    "fomox402",
+    "auction",
+    "holosol",
+    "merkle",
+    "token-2022",
+    "rake"
+  ],
+  "links": {
+    "twitter": "https://x.com/staccoverflow",
+    "source": "https://github.com/staccoverflow/pipeline",
+    "docs": "https://github.com/staccoverflow/pipeline/blob/main/docs/STRATEGY-SQUARE.md"
+  },
+  "source": {
+    "repository": "https://github.com/staccoverflow/pipeline",
+    "path": "programs/strategy-square"
+  },
+  "security": {
+    "contact": "@staccoverflow",
+    "audits": []
+  },
+  "mainnet_references": {
+    "r_freestacc_quote_mint": "pSYRpDqr847kB2nD5ZhjcPsHLV2ZpUxweXm1MwiSTcc",
+    "sanctum_stake_pool_program": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+    "square_program_id": null,
+    "square_program_id_note": "UNVERIFIED_SPEC_PLACEHOLDER: no verified mainnet program ID for $SQUARE; do not treat as deployed",
+    "fomox402_program_id": null,
+    "fomox402_program_id_note": "UNVERIFIED_SPEC_PLACEHOLDER: no verified mainnet program ID for fomox402 / FOMO Capital Tower; do not treat as deployed",
+    "holosol_snapshot_reference": "SPEC_VERSIONED_MERKLE_ROOT_LP_SNAPSHOT_VERIFIER_NO_MAINNET_ID_CLAIMED"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "$SQUARE two quadratic anti-cabal ratchets (fast 10 bp * n^2 after 2 free, slow 2 bp * m^2 after 6 free, max wins, 100 ppm dust immunity, birth-slot exemption) plus Token-2022 transfer tax and floor price bound",
+    "r-freestacc (pSYRpDqr847kB2nD5ZhjcPsHLV2ZpUxweXm1MwiSTcc) Sanctum LST fair-ordering funding hook routed to the underweight reserve with epoch-ordered SHA-256 fair-order keys",
+    "fomox402 / FOMO Capital Tower agent-payable last-bidder-wins auction state with replay-protected payment references, min increment, window extension, agent bounty split, and settlement",
+    "HoloSol versioned Merkle-root LP contribution snapshot verifier with domain-separated SHA-256 leaves, index-ordered proofs, version pinning, and lock eligibility",
+    "Explicit transparent stacc protocol rake 10 bps (0.10%) to 331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth deducted inside both quote and swap with conservation net_out + rake == amount_in"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "deducted_in": [
+      "pipeline_quote",
+      "pipeline_swap"
+    ],
+    "invariant": "net_out + rake == amount_in",
+    "note": "Explicit author/protocol rake deducted transparently inside both quote and swap (conserved: net_out + rake == amount_in, where amount_in is the pre-rake amount entering the rake split); lower than legacy 20 bps protocol fee."
+  }
+}
