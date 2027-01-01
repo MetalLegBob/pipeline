@@ -1,0 +1,39 @@
+{
+    "$schema": "./node_modules/wrangler/config-schema.json",
+    "name": "kash-dash-router",
+    "main": "src/index.ts",
+    "compatibility_date": "2026-12-30",
+    "observability": {
+        "enabled": true,
+        "traces": {
+            "enabled": true,
+            "head_sampling_rate": 0.1
+        },
+        "logs": {
+            "enabled": true,
+            "head_sampling_rate": 1.0,
+            "invocation_logs": true
+        }
+    },
+    "vars": {
+        "CLUSTER": "solana:devnet",
+        "ALLOWED_ORIGINS": "https://kash-dash-router.jarettrsdunn.workers.dev",
+        "ALLOW_FIXTURE_DATA": "true",
+        "CONFIG_ADMIN_WALLETS": "12Nqk2jyA3XNe3rPxAaLFixytmohnMrBfCsdwrCfWNm2",
+        "STRATEGY_CREATOR_WALLETS": ""
+    },
+    "durable_objects": {
+        "bindings": [
+            {
+                "name": "AUTH_STATE",
+                "class_name": "RouterAuthDO"
+            }
+        ]
+    },
+    "migrations": [
+        {
+            "tag": "v1",
+            "new_sqlite_classes": ["RouterAuthDO"]
+        }
+    ]
+}
