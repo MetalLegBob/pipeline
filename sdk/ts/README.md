@@ -371,6 +371,7 @@ seed them, so you only need this to run your own.
 ```ts
 import {
     associatedTokenAddress,
+    curveBountyLeft,
     curveSeedAuthority,
     decodeCurve,
     decodeSeedData,
@@ -432,17 +433,25 @@ const graduationPlan = await planGraduation({
         { ...sides[0]!, vault: tokenVault! },
         { ...sides[1]!, vault: quoteVault! },
     ],
+    // Pays the caller the launch's bounty. `rent` is the minimum balance for an account of
+    // the curve's size. Launches from before curve 1.7 have no bounty.
+    claimBounty: curveBountyLeft(curveLamports, rent) > 0n,
     recentSlot: await rpc.getSlot({ commitment: 'finalized' }).send(),
 });
 ```
 
 Send `setup`, `graduation` and each `followUp`, as for a launch. If `graduation` fails in
-simulation with `MaxInstructionTraceLengthExceeded`, send the plan in `separately` instead.
+simulation with `MaxInstructionTraceLengthExceeded`, send the plan in `prepared` instead:
+somebody may be trying to make you graduate first so that they can take the bounty. Use
+`separately`, which lets them, only if that fails too.
 Simulate first, and keep `maxRentLamports` small: a hostile target can keep it.
 
 `vaultPriceCheckAccounts` suits targets whose `pipeline_resolve_accounts` lists only the
 output vault. For others, build each side with `priceCheckAccounts`. Tokens with a transfer
-hook also need the hook's accounts at the end of `targetAccounts`, counted by `hookAccounts`.
+hook also need the hook's accounts at the end of `targetAccounts`, counted by `hookAccounts`. `resolveHookAccounts`
+works them out for a list of transfers, and `mergeHookAccounts` joins two mints' lists. The
+curve's other calls (`fundCurve`, `cancelLaunch`, `redeem` and the claims) take the accounts
+as `hookAccounts`: pass `[]` if the mint has no hook.
 
 ### Refunds and claims
 

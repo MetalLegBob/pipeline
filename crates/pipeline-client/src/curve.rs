@@ -18,6 +18,9 @@ pub const CURVE_ACCOUNT_DISCRIMINATOR: [u8; 8] = [109, 184, 105, 146, 226, 212, 
 pub const CURVE_LAYOUT_VERSION: u8 = 1;
 /// A complete curve may graduate until this long after completion; then it refunds.
 pub const GRADUATION_WINDOW_SECONDS: i64 = 3 * 24 * 60 * 60;
+/// 0.015 SOL that every launch's creator puts up, and [`claim_bounty`] pays to whoever
+/// graduates the curve and sets its market up on Pipeline.
+pub const GRADUATION_BOUNTY_LAMPORTS: u64 = 15_000_000;
 /// Mint order in a curve market (and in the market it graduates into): the launched
 /// token, then the quote token.
 pub const TOKEN_INDEX: u8 = 0;
@@ -599,6 +602,60 @@ pub fn claim_leftover_with_hooks(
     ];
     accounts.extend(hook_accounts);
     action("claim_leftover", &(), accounts)
+}
+
+/// What [`claim_bounty`] or [`return_bounty`] would pay: the SOL the curve's account holds
+/// above its rent, up to [`GRADUATION_BOUNTY_LAMPORTS`]. Curves from before version 1.7, and
+/// ones whose bounty was paid, hold none.
+pub fn bounty_left(curve_lamports: u64, rent_exempt_minimum: u64) -> u64 {
+    curve_lamports
+        .saturating_sub(rent_exempt_minimum)
+        .min(GRADUATION_BOUNTY_LAMPORTS)
+}
+
+/// Pays a graduated curve's bounty to `recipient`. Anyone can send it once the new market
+/// is registered with Pipeline and has fee accounts for the token and the quote, so put it
+/// after those in the same transaction. `graduated_program` and `graduated_market_state`
+/// name the new market: the curve's own fields once it has graduated, or what it is about
+/// to graduate into.
+pub fn claim_bounty(
+    curve: &Curve,
+    curve_address: &Pubkey,
+    recipient: &Pubkey,
+    graduated_program: &Pubkey,
+    graduated_market_state: &Pubkey,
+) -> Instruction {
+    let market = pda::market(graduated_program, graduated_market_state);
+    action(
+        "claim_bounty",
+        &(),
+        vec![
+            AccountMeta::new(*curve_address, false),
+            AccountMeta::new(*recipient, false),
+            AccountMeta::new_readonly(market, false),
+            AccountMeta::new_readonly(
+                pda::fee_account(&market, &curve.token_mint, &curve.token_program),
+                false,
+            ),
+            AccountMeta::new_readonly(
+                pda::fee_account(&market, &curve.quote_mint, &curve.quote_program),
+                false,
+            ),
+        ],
+    )
+}
+
+/// Sends the bounty of a curve that can never graduate (it refunds or was cancelled) to its
+/// fee recipient. Anyone can send it.
+pub fn return_bounty(curve: &Curve, curve_address: &Pubkey) -> Instruction {
+    action(
+        "return_bounty",
+        &(),
+        vec![
+            AccountMeta::new(*curve_address, false),
+            AccountMeta::new(curve.fee_recipient, false),
+        ],
+    )
 }
 
 /// Once refunds are open, `holder` returns `amount` tokens from `holder_token` and receives

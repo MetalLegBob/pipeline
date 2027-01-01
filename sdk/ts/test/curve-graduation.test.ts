@@ -13,9 +13,13 @@ import {
     TOKEN_2022_PROGRAM_ADDRESS,
     TOKEN_PROGRAM_ADDRESS,
     TRANSACTION_SIZE_LIMIT,
+    associatedTokenAddress,
+    claimBounty,
+    curveSeedAuthority,
     decodeCurve,
     existingMintFundingProblem,
     existingMintProblems,
+    feeAccountPda,
     graduate,
     graduationInstructions,
     initFeeAccount,
@@ -127,6 +131,27 @@ describe('graduating in one transaction', () => {
         }
     });
 
+    it('claims the bounty for the caller after everything it pays for, and only when asked', async () => {
+        const input = { ...(await largeInput()), claimBounty: true };
+        const { instructions } = await graduationInstructions(input);
+        const without = (await graduationInstructions(await largeInput())).instructions;
+        expect(instructions.slice(0, -1)).toEqual(without);
+        const claim = await claimBounty({
+            curve,
+            curveAddress: key(30),
+            recipient: caller,
+            graduatedProgram: target,
+            graduatedMarketState: marketState,
+        });
+        expect(instructions.at(-1)).toEqual(claim);
+
+        // In smaller steps, it comes after every fee account.
+        const plan = await planGraduation({ ...input, recentSlot: 1_000n });
+        const steps = plan.separately.followUp.flat();
+        expect(steps[1 + input.marketMints.length]).toEqual(claim);
+        expect(plan.separately.graduation).not.toContainEqual(claim);
+    });
+
     it('sends a graduation that fits as one legacy transaction, with no lookup table', async () => {
         const plan = await planGraduation({ ...simpleInput(), recentSlot: 1_000n });
         expect(plan.setup).toEqual([]);
@@ -177,12 +202,13 @@ describe('graduating in one transaction', () => {
         const last = plan.setup.at(-1)!.at(-1)!;
         expect(Array.from(last.data!)).toEqual([1, 0, 0, 0]);
 
-        // The graduation is one v0 transaction ending with the table's record.
-        expect(plan.graduation.slice(0, instructions.length)).toEqual(instructions);
-        const record = plan.graduation.at(-1)!;
-        expect(record.programAddress).toBe(PIPELINE_PROGRAM_ADDRESS);
-        expect(record.accounts![2]!.address).toBe(table.address);
-        expect(plan.followUp).toEqual([]);
+        // The graduation is one v0 transaction. Recording the table follows, so that it can't
+        // be what takes the graduation over Solana's limit of 64 instructions.
+        expect(plan.graduation).toEqual(instructions);
+        expect(plan.followUp).toHaveLength(1);
+        const [record] = plan.followUp[0]!;
+        expect(record!.programAddress).toBe(PIPELINE_PROGRAM_ADDRESS);
+        expect(record!.accounts![2]!.address).toBe(table.address);
         expect(transactionSize(caller, plan.graduation, table)).toBeLessThanOrEqual(TRANSACTION_SIZE_LIMIT);
     });
 
@@ -199,8 +225,31 @@ describe('graduating in one transaction', () => {
             expect(graduation[2]).toEqual(await graduate(input));
             // Registration goes alone, so that someone else doing it first stops nothing.
             expect(followUp[0]).toHaveLength(1);
-            expect([...graduation, ...followUp.flat()]).toEqual(plan.graduation);
+            expect([...graduation, ...followUp.flat()]).toEqual([...plan.graduation, ...plan.followUp.flat()]);
             for (const transaction of followUp) {
+                expect(transactionSize(caller, transaction)).toBeLessThanOrEqual(TRANSACTION_SIZE_LIMIT);
+            }
+        }
+    });
+
+    it('can create the token accounts first and still graduate, register and claim at once', async () => {
+        for (const input of [simpleInput(), await largeInput()]) {
+            const plan = await planGraduation({ ...input, claimBounty: true, recentSlot: 1_000n });
+            const { setup, graduation, followUp } = plan.prepared!;
+            const { market, instructions } = await graduationInstructions({ ...input, claimBounty: true });
+            // Everything but the fee accounts, which the setup makes, with the two escrows.
+            expect(graduation).toEqual([...instructions.slice(0, 3), instructions.at(-1)]);
+            expect(followUp).toEqual(plan.followUp);
+            const seeder = await curveSeedAuthority(key(30));
+            const expected = [
+                await associatedTokenAddress(seeder, curve.tokenMint, curve.tokenProgram),
+                await associatedTokenAddress(seeder, curve.quoteMint, curve.quoteProgram),
+            ];
+            for (const { mint, tokenProgram } of input.marketMints) {
+                expected.push(await feeAccountPda(market, mint, tokenProgram));
+            }
+            expect(setup.flat().map((ix) => ix.accounts![1]!.address)).toEqual(expected);
+            for (const transaction of setup) {
                 expect(transactionSize(caller, transaction)).toBeLessThanOrEqual(TRANSACTION_SIZE_LIMIT);
             }
         }
@@ -212,7 +261,7 @@ describe('graduating in one transaction', () => {
         const again = await planGraduation({ ...input, recentSlot: 2_000n, lookupTable: lookupTable! });
         expect(again.setup).toEqual([]);
         expect(again.lookupTable).toEqual(lookupTable);
-        expect(again.graduation.at(-1)!.accounts![2]!.address).toBe(lookupTable!.address);
+        expect(again.followUp[0]![0]!.accounts![2]!.address).toBe(lookupTable!.address);
 
         const vault = input.marketMints[0]!.vault;
         const partial = { ...lookupTable!, addresses: lookupTable!.addresses.filter((a) => a !== vault) };
@@ -221,7 +270,7 @@ describe('graduating in one transaction', () => {
         expect(without.followUp).toEqual([]);
     });
 
-    it('graduates alone when everything together uses too many accounts', async () => {
+    it('does less at once when everything together uses too many accounts', async () => {
         const input = await largeInput();
         const base = new Set(
             [caller].concat(
@@ -231,13 +280,24 @@ describe('graduating in one transaction', () => {
                 ]),
             ),
         ).size;
-        // 65 accounts in all: one more than a transaction can load.
-        const extra = Array.from({ length: 65 - base }, (_, i) => ({
-            address: key(100 + i),
-            role: AccountRole.READONLY,
-        }));
-        const crowded = { ...input, targetAccounts: [...input.targetAccounts, ...extra] };
+        const crowd = (count: number) => {
+            const extra = Array.from({ length: count - base }, (_, i) => ({
+                address: key(100 + i),
+                role: AccountRole.READONLY,
+            }));
+            return { ...input, targetAccounts: [...input.targetAccounts, ...extra] };
+        };
+        // A transaction can load 64. Making the token accounts first saves two: the fee
+        // authority, and the third mint's fee account. So 66 still graduate and register at once.
+        const over = await planGraduation({ ...crowd(66), claimBounty: true, recentSlot: 1_000n });
+        expect(over.graduation).toEqual(over.prepared!.graduation);
+        expect(over.followUp).toEqual(over.prepared!.followUp);
+        expect(over.setup.slice(-over.prepared!.setup.length)).toEqual(over.prepared!.setup);
+        expect(transactionSize(caller, over.graduation, over.lookupTable!)).toBeLessThanOrEqual(TRANSACTION_SIZE_LIMIT);
+
+        const crowded = crowd(67);
         const plan = await planGraduation({ ...crowded, recentSlot: 1_000n });
+        expect(plan.prepared).toBeNull();
         expect(plan.graduation).toEqual(plan.separately.graduation);
         expect(plan.graduation.at(-1)).toEqual(await graduate(crowded));
         expect(plan.followUp).toEqual(plan.separately.followUp);

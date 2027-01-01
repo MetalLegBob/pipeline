@@ -8,7 +8,7 @@ description = "LiteSVM integration tests for the Pipeline router and test strate
 
 [dependencies]
 borsh = { version = "1.5", features = ["derive"] }
-litesvm = "=0.18.2"
+litesvm = "=0.18.6"
 pipeline-client = { path = "../pipeline-client" }
 pipeline-events = { path = "../pipeline-events" }
 pipeline-quoter = { path = "../pipeline-quoter" }
@@ -34,6 +34,8 @@ pipeline-cpi = { path = "../../programs/pipeline-cpi" }
 proptest = "1"
 # v0 transactions with address lookup tables (router_batch tests).
 solana-message = "=4.6.0"
+# Changing the rent in tests.
+solana-rent = "4.4.0"
 # A recent slot for creating lookup tables through the real program.
 solana-slot-hashes = "3.2.0"
 

@@ -60,11 +60,13 @@
     "instructions": {
       "cancelLaunch": "7845110729302825",
       "claimAllocation": "1394802edcabb12b",
+      "claimBounty": "e19da3eeefa94be2",
       "claimCreatorFees": "00177dea9c768659",
       "claimLeftover": "becc2a5087914c68",
       "fundCurve": "6b54fa05fbd6f01e",
       "graduate": "2debe1b511da4082",
       "redeem": "b80c569546c461e1",
+      "returnBounty": "9f556205b9b8c520",
       "setFeeRecipient": "e312d72aedf69742"
     }
   },
@@ -1830,6 +1832,64 @@
         ]
       },
       "name": "claimLeftoverWithHooks",
+      "programAddress": "ETrmUegraeyB7B6fXBfANmV7w9aEwM3wUEUzFHqo5zAb"
+    },
+    {
+      "accounts": [
+        {
+          "address": "32ZsJ2yJjwuoBiWE5xnZjG9tKmK3CubbmEzgkQLyQzgD",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "address": "3uWi9x2SRpmjztkpkr2WWeBoVq3exjXG2YfDWLvm8KsQ",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "address": "FkogauNS8vWeXeyCJCJ7hv4wcsaFVJHncbEBsX5arsm2",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "address": "EhQJaSXh27RyabS8gd4xftQDz4BYVDivCSYWExhWTykJ",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "address": "7pa9z2xbGQT1TrT6fC4Di4KCUrBE3ZcPKZnpCfeRx1d2",
+          "isSigner": false,
+          "isWritable": false
+        }
+      ],
+      "data": "e19da3eeefa94be2",
+      "inputs": {
+        "curveAddress": "32ZsJ2yJjwuoBiWE5xnZjG9tKmK3CubbmEzgkQLyQzgD",
+        "graduatedMarketState": "43MJSYxTcRNCH5FqdSgM6PjKz9U4Jrtu9MzXd71xczWp",
+        "graduatedProgram": "3yS1JFVT284y8z1LC9MRoWxZjzFrdoD5axKsZiyMsfC7",
+        "recipient": "3uWi9x2SRpmjztkpkr2WWeBoVq3exjXG2YfDWLvm8KsQ"
+      },
+      "name": "claimBounty",
+      "programAddress": "ETrmUegraeyB7B6fXBfANmV7w9aEwM3wUEUzFHqo5zAb"
+    },
+    {
+      "accounts": [
+        {
+          "address": "32ZsJ2yJjwuoBiWE5xnZjG9tKmK3CubbmEzgkQLyQzgD",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "address": "29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2",
+          "isSigner": false,
+          "isWritable": true
+        }
+      ],
+      "data": "9f556205b9b8c520",
+      "inputs": {
+        "curveAddress": "32ZsJ2yJjwuoBiWE5xnZjG9tKmK3CubbmEzgkQLyQzgD"
+      },
+      "name": "returnBounty",
       "programAddress": "ETrmUegraeyB7B6fXBfANmV7w9aEwM3wUEUzFHqo5zAb"
     },
     {

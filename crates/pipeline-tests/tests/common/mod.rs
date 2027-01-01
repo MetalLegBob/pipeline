@@ -36,6 +36,16 @@ pub fn sbf_dir() -> PathBuf {
         })
 }
 
+/// A test program with its own workspace, built by `scripts/build-programs.sh` into its own
+/// folder in `programs/`.
+pub fn standalone_so(dir: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../programs")
+        .join(dir)
+        .join("target/deploy")
+        .join(format!("{}.so", dir.replace('-', "_")))
+}
+
 pub struct Env {
     pub svm: LiteSVM,
     /// Router upgrade authority and config admin.
@@ -50,7 +60,8 @@ pub fn cluster_token_programs() -> Option<String> {
 }
 
 /// Replaces LiteSVM's token programs with those in `PIPELINE_TOKEN_PROGRAMS_DIR`, if set:
-/// `token.so` and `token_2022.so`, dumped from a cluster with `solana program dump`. LiteSVM
+/// `token.so`, `token_2022.so` and `associated_token.so`, dumped from a cluster with `solana
+/// program dump`. LiteSVM
 /// bundles older releases than mainnet runs, so this checks every test against the real ones.
 pub fn use_cluster_token_programs(svm: &mut LiteSVM) {
     let Some(dir) = cluster_token_programs() else {
@@ -59,6 +70,7 @@ pub fn use_cluster_token_programs(svm: &mut LiteSVM) {
     for (program, file) in [
         (client::TOKEN_PROGRAM_ID, "token.so"),
         (client::TOKEN_2022_PROGRAM_ID, "token_2022.so"),
+        (client::ASSOCIATED_TOKEN_PROGRAM_ID, "associated_token.so"),
     ] {
         svm.add_program_from_file(program, PathBuf::from(&dir).join(file))
             .unwrap_or_else(|e| panic!("{dir}/{file}: {e:?}"));

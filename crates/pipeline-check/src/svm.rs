@@ -271,7 +271,12 @@ fn token_2022_account_data(mint_data: &[u8]) -> Result<Vec<u8>, String> {
     use spl_token_2022_interface::state::{Account as TokenAccount, Mint};
     let mint = StateWithExtensions::<Mint>::unpack(mint_data).map_err(|e| e.to_string())?;
     let mint_extensions = mint.get_extension_types().map_err(|e| e.to_string())?;
-    let account_extensions = ExtensionType::get_required_init_account_extensions(&mint_extensions);
+    let mut account_extensions =
+        ExtensionType::get_required_init_account_extensions(&mint_extensions);
+    // Associated token accounts always have this, and some hooks demand it.
+    if !account_extensions.contains(&ExtensionType::ImmutableOwner) {
+        account_extensions.push(ExtensionType::ImmutableOwner);
+    }
     let len = ExtensionType::try_calculate_account_len::<TokenAccount>(&account_extensions)
         .map_err(|e| e.to_string())?;
     let mut data = vec![0u8; len];

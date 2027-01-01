@@ -60,7 +60,7 @@ import {
     type PipelineInstruction,
 } from './instructions.js';
 import { EXTENSION_TYPES, type MintInspection } from './inspect.js';
-import { associatedTokenAddress, feeAccountPda, marketPda, strategyPda } from './pda.js';
+import { associatedTokenAddress, feeAccountPda, feeAuthorityPda, marketPda, strategyPda } from './pda.js';
 
 export const CURVE_PROGRAM_ADDRESS: Address = address('ETrmUegraeyB7B6fXBfANmV7w9aEwM3wUEUzFHqo5zAb');
 /** New-mint launches create a Token-2022 mint. */
@@ -70,6 +70,12 @@ export const CURVE_TOKEN_INDEX = 0;
 export const CURVE_QUOTE_INDEX = 1;
 /** A complete curve may graduate until this long after completion; then it refunds. */
 export const CURVE_GRADUATION_WINDOW_SECONDS = 3n * 24n * 60n * 60n;
+/**
+ * 0.015 SOL that every launch's creator puts up, on top of the launch's rent and within
+ * `maxCreatorLamports`. {@link claimBounty} pays it to whoever graduates the curve and sets
+ * its market up on Pipeline.
+ */
+export const CURVE_GRADUATION_BOUNTY_LAMPORTS = 15_000_000n;
 /** The default price tolerance at graduation: within 1% of the price the curve offered. */
 export const CURVE_DEFAULT_PRICE_TOLERANCE_BPS = 100;
 /** A price tolerance of 100% turns graduation's price check off. */
@@ -85,6 +91,8 @@ export const CURVE_DISCRIMINATORS = {
     claimLeftover: new Uint8Array([190, 204, 42, 80, 135, 145, 76, 104]),
     redeem: new Uint8Array([184, 12, 86, 149, 70, 196, 97, 225]),
     cancelLaunch: new Uint8Array([120, 69, 17, 7, 41, 48, 40, 37]),
+    claimBounty: new Uint8Array([225, 157, 163, 238, 239, 169, 75, 226]),
+    returnBounty: new Uint8Array([159, 85, 98, 5, 185, 184, 197, 32]),
 } as const;
 
 /**
@@ -873,14 +881,18 @@ export function existingMintFundingProblem(input: {
     return `The curve opens only holding the whole supply: this deposit would leave it ${held} of ${input.supply}. Deposit every unit, including any held elsewhere.`;
 }
 
-/** Existing-mint launches: deposits tokens; the curve opens once it holds its supply. */
+/**
+ * Existing-mint launches: deposits tokens; the curve opens once it holds its supply.
+ * `hookAccounts` are the token's transfer-hook accounts ({@link resolveHookAccounts}), or `[]`
+ * if it has no hook. Without them the deposit fails.
+ */
 export function fundCurve(input: {
     funder: Address;
     curve: Curve;
     curveAddress: Address;
     funderToken: Address;
     amount: bigint;
-    hookAccounts?: readonly AccountMeta[];
+    hookAccounts: readonly AccountMeta[];
 }): PipelineInstruction {
     return curveInstruction(
         [
@@ -890,7 +902,7 @@ export function fundCurve(input: {
             rw(input.funderToken),
             rw(input.curve.tokenVault),
             ro(input.curve.tokenProgram),
-            ...(input.hookAccounts ?? []),
+            ...input.hookAccounts,
         ],
         withArgs(CURVE_DISCRIMINATORS.fundCurve, u64().encode(input.amount) as Uint8Array),
     );
@@ -900,14 +912,14 @@ export function fundCurve(input: {
  * Existing-mint launches that haven't opened, or that reached their deadline with nothing
  * sold: the leftover recipient cancels the launch and takes back every token in the curve,
  * into `destination` (a token account of the token mint). Launch fees stay in the curve.
- * The curve is closed for good. `hookAccounts` are the token's transfer-hook accounts, if it
- * has a hook. Mirrors `curve::cancel_launch` and `cancel_launch_with_hooks`.
+ * The curve is closed for good. `hookAccounts` are the token's transfer-hook accounts, `[]` if
+ * it has no hook. Mirrors `curve::cancel_launch` and `cancel_launch_with_hooks`.
  */
 export function cancelLaunch(input: {
     curve: Curve;
     curveAddress: Address;
     destination: Address;
-    hookAccounts?: readonly AccountMeta[];
+    hookAccounts: readonly AccountMeta[];
 }): PipelineInstruction {
     return curveInstruction(
         [
@@ -917,7 +929,7 @@ export function cancelLaunch(input: {
             rw(input.curve.tokenVault),
             rw(input.destination),
             ro(input.curve.tokenProgram),
-            ...(input.hookAccounts ?? []),
+            ...input.hookAccounts,
         ],
         withArgs(CURVE_DISCRIMINATORS.cancelLaunch),
     );
@@ -989,14 +1001,14 @@ export function quoteVaultTopUp(input: {
 
 /**
  * The fee recipient withdraws the curve fees collected so far. `hookAccounts` are the
- * quote mint's transfer-hook accounts, if it has a hook. Mirrors `curve::claim_creator_fees`
+ * quote mint's transfer-hook accounts, `[]` if it has no hook. Mirrors `curve::claim_creator_fees`
  * and `claim_creator_fees_with_hooks`.
  */
 export function claimCreatorFees(input: {
     curve: Curve;
     curveAddress: Address;
     destination: Address;
-    hookAccounts?: readonly AccountMeta[];
+    hookAccounts: readonly AccountMeta[];
 }): PipelineInstruction {
     return curveInstruction(
         [
@@ -1006,7 +1018,7 @@ export function claimCreatorFees(input: {
             rw(input.curve.quoteVault),
             rw(input.destination),
             ro(input.curve.quoteProgram),
-            ...(input.hookAccounts ?? []),
+            ...input.hookAccounts,
         ],
         withArgs(CURVE_DISCRIMINATORS.claimCreatorFees),
     );
@@ -1027,14 +1039,14 @@ export function setFeeRecipient(input: {
 /**
  * The allocation owner claims the creator allocation unlocked so far. Nothing unlocks
  * before graduation; with no vesting, all of it unlocks at graduation. `hookAccounts` are
- * the token's transfer-hook accounts, if it has a hook. Mirrors `curve::claim_allocation`
+ * the token's transfer-hook accounts, `[]` if it has no hook. Mirrors `curve::claim_allocation`
  * and `claim_allocation_with_hooks`.
  */
 export function claimAllocation(input: {
     curve: Curve;
     curveAddress: Address;
     destination: Address;
-    hookAccounts?: readonly AccountMeta[];
+    hookAccounts: readonly AccountMeta[];
 }): PipelineInstruction {
     return curveInstruction(
         [
@@ -1044,7 +1056,7 @@ export function claimAllocation(input: {
             rw(input.curve.tokenVault),
             rw(input.destination),
             ro(input.curve.tokenProgram),
-            ...(input.hookAccounts ?? []),
+            ...input.hookAccounts,
         ],
         withArgs(CURVE_DISCRIMINATORS.claimAllocation),
     );
@@ -1052,14 +1064,14 @@ export function claimAllocation(input: {
 
 /**
  * Existing-mint launches: the leftover recipient claims tokens left over at graduation.
- * `hookAccounts` are the token's transfer-hook accounts, if it has a hook. Mirrors
+ * `hookAccounts` are the token's transfer-hook accounts, `[]` if it has no hook. Mirrors
  * `curve::claim_leftover` and `claim_leftover_with_hooks`.
  */
 export function claimLeftover(input: {
     curve: Curve;
     curveAddress: Address;
     destination: Address;
-    hookAccounts?: readonly AccountMeta[];
+    hookAccounts: readonly AccountMeta[];
 }): PipelineInstruction {
     return curveInstruction(
         [
@@ -1069,9 +1081,59 @@ export function claimLeftover(input: {
             rw(input.curve.tokenVault),
             rw(input.destination),
             ro(input.curve.tokenProgram),
-            ...(input.hookAccounts ?? []),
+            ...input.hookAccounts,
         ],
         withArgs(CURVE_DISCRIMINATORS.claimLeftover),
+    );
+}
+
+/**
+ * What {@link claimBounty} or {@link returnBounty} would pay: the SOL the curve's account
+ * holds above its rent, up to {@link CURVE_GRADUATION_BOUNTY_LAMPORTS}. Curves from before
+ * version 1.7, and ones whose bounty was paid, hold none.
+ */
+export function curveBountyLeft(curveLamports: bigint, rentExemptMinimum: bigint): bigint {
+    const above = curveLamports - rentExemptMinimum;
+    if (above <= 0n) return 0n;
+    return above < CURVE_GRADUATION_BOUNTY_LAMPORTS ? above : CURVE_GRADUATION_BOUNTY_LAMPORTS;
+}
+
+/**
+ * Pays a graduated curve's bounty to `recipient`. Anyone can send it once the new market is
+ * registered with Pipeline and has fee accounts for the token and the quote, so put it after
+ * those in the same transaction, as {@link planGraduation} does with `claimBounty`.
+ * `graduatedProgram` and `graduatedMarketState` name the new market: the curve's own fields
+ * once it has graduated, or what it is about to graduate into. Mirrors `curve::claim_bounty`.
+ */
+export async function claimBounty(input: {
+    curve: Curve;
+    curveAddress: Address;
+    recipient: Address;
+    graduatedProgram: Address;
+    graduatedMarketState: Address;
+}): Promise<PipelineInstruction> {
+    const c = input.curve;
+    const market = await marketPda(input.graduatedProgram, input.graduatedMarketState);
+    return curveInstruction(
+        [
+            rw(input.curveAddress),
+            rw(input.recipient),
+            ro(market),
+            ro(await feeAccountPda(market, c.tokenMint, c.tokenProgram)),
+            ro(await feeAccountPda(market, c.quoteMint, c.quoteProgram)),
+        ],
+        withArgs(CURVE_DISCRIMINATORS.claimBounty),
+    );
+}
+
+/**
+ * Sends the bounty of a curve that can never graduate (it refunds or was cancelled) to its
+ * fee recipient. Anyone can send it. Mirrors `curve::return_bounty`.
+ */
+export function returnBounty(input: { curve: Curve; curveAddress: Address }): PipelineInstruction {
+    return curveInstruction(
+        [rw(input.curveAddress), rw(input.curve.feeRecipient)],
+        withArgs(CURVE_DISCRIMINATORS.returnBounty),
     );
 }
 
@@ -1079,7 +1141,9 @@ export function claimLeftover(input: {
  * Once refunds are open, `holder` returns `amount` tokens from `holderToken` and receives
  * the same share of the refund pool per token as every other holder, in `destination` (a
  * token account of the quote mint). Direct to the curve, so no Pipeline fee. `hookAccounts`
- * are transfer-hook accounts for either mint. Mirrors `curve::redeem`.
+ * are both mints' transfer-hook accounts ({@link resolveHookAccounts}), `[]` if neither has a
+ * hook. Without them the refund fails. The transfers are the holder's tokens to the curve's
+ * token vault, and the refund from its quote vault, signed by the curve. Mirrors `curve::redeem`.
  */
 export function redeem(input: {
     holder: Address;
@@ -1088,7 +1152,7 @@ export function redeem(input: {
     holderToken: Address;
     destination: Address;
     amount: bigint;
-    hookAccounts?: readonly AccountMeta[];
+    hookAccounts: readonly AccountMeta[];
 }): PipelineInstruction {
     const c = input.curve;
     return curveInstruction(
@@ -1103,7 +1167,7 @@ export function redeem(input: {
             rw(input.destination),
             ro(c.tokenProgram),
             ro(c.quoteProgram),
-            ...(input.hookAccounts ?? []),
+            ...input.hookAccounts,
         ],
         withArgs(CURVE_DISCRIMINATORS.redeem, u64().encode(input.amount) as Uint8Array),
     );
@@ -1273,6 +1337,12 @@ export type GraduationInput = GraduateInput & {
      * router's `record_lookup_table` reads them in this order.
      */
     marketMints: readonly GraduationMint[];
+    /**
+     * Ends with {@link claimBounty}, paying the caller. Set it when the curve holds a bounty
+     * ({@link curveBountyLeft}): curves from before version 1.7 have none, and a program from
+     * before then doesn't know the instruction.
+     */
+    claimBounty?: boolean;
     /** Instructions to run before `graduate`, such as creating the reward account. */
     preInstructions?: readonly PipelineInstruction[];
     /** Defaults to {@link CURVE_GRADUATION_COMPUTE_UNITS}. */
@@ -1290,9 +1360,10 @@ function computeUnitLimit(units: number): PipelineInstruction {
 /**
  * A complete graduation, in order: a compute limit, `preInstructions`, `graduate`, the
  * router's `register_existing_market` for the new market (with the same market-info
- * accounts) and `init_fee_account` for each of its mints, all paid by the caller. Sent
- * together, the market is registered and tradable through Pipeline from the block it is
- * created in. {@link planGraduation} fits them into one transaction.
+ * accounts) and `init_fee_account` for each of its mints, all paid by the caller, then
+ * `claim_bounty` if asked for. Sent together, the market is registered and tradable through
+ * Pipeline from the block it is created in, and nobody else can take the bounty.
+ * {@link planGraduation} fits them into one transaction.
  */
 export async function graduationInstructions(
     input: GraduationInput,
@@ -1312,6 +1383,17 @@ export async function graduationInstructions(
     for (const { mint, tokenProgram } of input.marketMints) {
         instructions.push(await initFeeAccount({ payer: input.caller, market, mint, tokenProgram }));
     }
+    if (input.claimBounty) {
+        instructions.push(
+            await claimBounty({
+                curve: input.curve,
+                curveAddress: input.curveAddress,
+                recipient: input.caller,
+                graduatedProgram: input.targetProgram,
+                graduatedMarketState: input.newMarketState,
+            }),
+        );
+    }
     return { market, instructions };
 }
 
@@ -1321,33 +1403,48 @@ export type GraduationPlan = {
     market: Address;
     /**
      * Legacy transactions to send first, in order: they create, fill and freeze the new
-     * market's lookup table. Empty when the graduation fits a legacy transaction. Wait until
+     * market's lookup table, and create its token accounts if the graduation is too large to.
+     * Empty when the graduation fits a legacy transaction. Wait until
      * a slot after the last one lands before sending `graduation`: a table's new addresses
      * can be used only from the next slot.
      */
     setup: PipelineInstruction[][];
     /**
      * The graduation as one transaction: v0 using `lookupTable` when there is one, legacy
-     * otherwise. With a table it ends with the router's `record_lookup_table`, which makes
-     * the table the market's own, if that still fits.
+     * otherwise.
      */
     graduation: PipelineInstruction[];
     /** The table the graduation's v0 transaction uses, and what it holds. */
     lookupTable: { address: Address; addresses: Address[] } | null;
     /**
      * Sent after the graduation, in order: whatever of the registration, the fee accounts and
-     * `record_lookup_table` didn't fit in it.
+     * the bounty's claim didn't fit in it, then the router's `record_lookup_table`, which makes
+     * the table the market's own.
      */
     followUp: PipelineInstruction[][];
     /**
-     * The same graduation in smaller steps, for when `graduation` fails in simulation with
-     * `MaxInstructionTraceLengthExceeded`. Solana allows 64 instructions in a transaction,
-     * counting the calls programs make, and a graduation that does everything at once is
+     * The same graduation with less to do at once, for when `graduation` fails in simulation
+     * with `MaxInstructionTraceLengthExceeded`. Solana allows 64 instructions in a
+     * transaction, counting the calls programs make, and a graduation that does everything is
      * close to that. Anyone can add to it by sending a little SOL to the new market's
      * addresses, since creating an account that already holds SOL takes three calls instead
-     * of one. Send this `graduation` (with `lookupTable`, if there is one) in place of the
-     * other, then each `followUp`: the market can't be traded through Pipeline until those
-     * land. Anyone may send them, so one that fails because its work is already done is fine.
+     * of one. Send `setup`, which creates the escrows and the market's fee accounts, then this
+     * `graduation` (with `lookupTable`, if there is one), then `followUp`. Graduating and
+     * claiming the bounty stay in one transaction, so nobody else can take it. `null` if the
+     * graduation is too large even so.
+     */
+    prepared: {
+        setup: PipelineInstruction[][];
+        graduation: PipelineInstruction[];
+        followUp: PipelineInstruction[][];
+    } | null;
+    /**
+     * The same graduation in the smallest steps, for when `prepared` doesn't work either. Send
+     * this `graduation` (with `lookupTable`, if there is one), then each `followUp`: the market
+     * can't be traded through Pipeline until those land. Anyone may send them, so one that
+     * fails because its work is already done is fine. That goes for the bounty too: somebody
+     * else can finish the job and claim it, which leaves you with the cost of graduating. A
+     * stranger may be trying to make you do that, so this is the last resort.
      */
     separately: { graduation: PipelineInstruction[]; followUp: PipelineInstruction[][] };
 };
@@ -1402,6 +1499,36 @@ function fits(...transaction: Parameters<typeof transactionSize>): boolean {
     }
 }
 
+/**
+ * Creates the seed escrows and the new market's fee accounts, all associated token accounts
+ * that anyone may create beforehand.
+ */
+async function createGraduationAccounts(input: GraduationInput, market: Address): Promise<PipelineInstruction[]> {
+    const { curve: c } = input;
+    const seeder = await curveSeedAuthority(input.curveAddress);
+    const feeAuthority = await feeAuthorityPda(market);
+    const accounts = [
+        { owner: seeder, mint: c.tokenMint, tokenProgram: c.tokenProgram },
+        { owner: seeder, mint: c.quoteMint, tokenProgram: c.quoteProgram },
+        ...input.marketMints.map(({ mint, tokenProgram }) => ({ owner: feeAuthority, mint, tokenProgram })),
+    ];
+    return Promise.all(
+        accounts.map(async ({ owner, mint, tokenProgram }) => ({
+            programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+            accounts: [
+                rwSigner(input.caller),
+                rw(await associatedTokenAddress(owner, mint, tokenProgram)),
+                ro(owner),
+                ro(mint),
+                ro(SYSTEM_PROGRAM_ADDRESS),
+                ro(tokenProgram),
+            ],
+            // `CreateIdempotent`: nothing happens if somebody made it first.
+            data: new Uint8Array([1]),
+        })),
+    );
+}
+
 /** Splits independent `instructions` into as few legacy transactions as they fit in, in order. */
 function inTransactions(payer: Address, instructions: readonly PipelineInstruction[]): PipelineInstruction[][] {
     const transactions: PipelineInstruction[][] = [];
@@ -1421,13 +1548,14 @@ function inTransactions(payer: Address, instructions: readonly PipelineInstructi
  * same transaction ({@link graduationInstructions}), so the market is complete from the
  * first hosted check. If that doesn't fit a legacy transaction, the plan first creates the
  * new market's lookup table, holding what `record_lookup_table` requires plus every other
- * account the graduation uses, and freezes it; the graduation is then one v0 transaction
- * that also records the table as the market's own (a market keeps the first valid table
- * recorded for it). `recentSlot` is a slot from the last 150 or so, which
+ * account the graduation uses, and freezes it; the graduation is then one v0 transaction,
+ * and the follow-up records the table as the market's own (a market keeps the first valid
+ * table recorded for it). `recentSlot` is a slot from the last 150 or so, which
  * picks the table's address; the caller pays for and is the authority of the table until
  * it is frozen. Pass a `lookupTable` made earlier, such as by a plan that wasn't carried
- * out, to use that one instead of paying for another. If even the v0 transaction can't hold
- * everything, the plan is the one in `separately`. Throws if `graduate` alone is too large.
+ * out, to use that one instead of paying for another. It may also be one that many
+ * graduations share, holding only addresses they have in common: that one isn't recorded. If even the v0 transaction can't hold
+ * everything, the plan is the one in `prepared`, or else the one in `separately`. Throws if `graduate` alone is too large.
  */
 export async function planGraduation(
     input: GraduationInput & {
@@ -1436,15 +1564,22 @@ export async function planGraduation(
     },
 ): Promise<GraduationPlan> {
     const { market, instructions } = await graduationInstructions(input);
-    // The compute limit, `preInstructions` and `graduate`; then registration and the fee accounts.
+    // The compute limit, `preInstructions` and `graduate`; then registration, and the fee
+    // accounts and the bounty's claim, which needs them.
     const alone = 2 + (input.preInstructions?.length ?? 0);
-    const [register, ...feeAccounts] = instructions.slice(alone);
+    const [register, ...rest] = instructions.slice(alone);
     const separately = {
         graduation: instructions.slice(0, alone),
-        followUp: [[register!], ...inTransactions(input.caller, feeAccounts)],
+        followUp: [[register!], ...inTransactions(input.caller, rest)],
+    };
+    const claim = rest.slice(input.marketMints.length);
+    const prepared = {
+        setup: inTransactions(input.caller, await createGraduationAccounts(input, market)),
+        graduation: [...separately.graduation, register!, ...claim],
+        followUp: [] as PipelineInstruction[][],
     };
     if (fits(input.caller, instructions)) {
-        return { market, setup: [], graduation: instructions, lookupTable: null, followUp: [], separately };
+        return { market, setup: [], graduation: instructions, lookupTable: null, followUp: [], prepared, separately };
     }
     const required = await marketLookupTableAddresses({
         strategyProgram: input.targetProgram,
@@ -1470,13 +1605,13 @@ export async function planGraduation(
     if (input.lookupTable) {
         lookupTable = { address: input.lookupTable.address, addresses: [...input.lookupTable.addresses] };
     } else {
-        const created = await lookupTableTransactions({
+        const made = await lookupTableTransactions({
             payer: input.caller,
             addresses,
             recentSlot: input.recentSlot,
         });
-        setup = created.transactions;
-        lookupTable = { address: created.table, addresses };
+        setup = made.transactions;
+        lookupTable = { address: made.table, addresses };
     }
     // The router records only a table that holds everything the market needs.
     const complete = required.every((address) => lookupTable.addresses.includes(address));
@@ -1486,18 +1621,18 @@ export async function planGraduation(
         records.push([await recordLookupTable({ payer: input.caller, market, table: lookupTable.address, mints })]);
     }
     separately.followUp.push(...records);
-    const withRecord = [...instructions, ...records.flat()];
-    if (fits(input.caller, withRecord, lookupTable)) {
-        return { market, setup, graduation: withRecord, lookupTable, followUp: [], separately };
-    }
-    if (fits(input.caller, instructions, lookupTable)) {
-        return { market, setup, graduation: instructions, lookupTable, followUp: records, separately };
-    }
+    prepared.followUp.push(...records);
     const size = transactionSize(input.caller, separately.graduation, lookupTable);
     if (size > TRANSACTION_SIZE_LIMIT) {
         throw new Error(`the graduation is ${size} bytes even with a lookup table (limit ${TRANSACTION_SIZE_LIMIT})`);
     }
-    return { market, setup, lookupTable, ...separately, separately };
+    if (fits(input.caller, instructions, lookupTable)) {
+        return { market, setup, graduation: instructions, lookupTable, followUp: records, prepared, separately };
+    }
+    if (fits(input.caller, prepared.graduation, lookupTable)) {
+        return { market, lookupTable, ...prepared, setup: [...setup, ...prepared.setup], prepared, separately };
+    }
+    return { market, setup, lookupTable, ...separately, prepared: null, separately };
 }
 
 // ---------------------------------------------------------------------------------------

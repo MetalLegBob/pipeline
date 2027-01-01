@@ -32,7 +32,10 @@ pub const CHECKS: &[(&str, &str)] = &[
         "market_info",
         "pipeline_market_info matches the recorded market",
     ),
-    ("fee_accounts", "Pipeline fee accounts exist for every mint"),
+    (
+        "fee_accounts",
+        "Pipeline fee accounts exist for the mints it charges in",
+    ),
     (
         "mint_extensions",
         "Token-2022 extensions that affect trading",
@@ -1154,8 +1157,14 @@ fn check_fee_accounts(p: &mut Prepared, results: &mut Results) {
     let mut frozen = vec![];
     let mut not_created = vec![];
     let payer = p.trader();
+    // With two mints and a fee mint, every trade pays in the fee mint and no other fee
+    // account is ever used. With more, trades between two others pay in their input.
+    let fee_mint = p.record.fee_mint().filter(|_| p.mints.len() == 2);
     vm::fund_lamports(&mut p.base, &payer.pubkey(), TRADER_LAMPORTS);
     for (i, mint) in p.mints.iter().enumerate() {
+        if fee_mint.is_some_and(|fee_mint| fee_mint != mint.address) {
+            continue;
+        }
         let fee_account = pda::fee_account(&p.market, &mint.address, &mint.token_program);
         match p.base.get_account(&fee_account) {
             Some(account) => {
@@ -1217,7 +1226,7 @@ fn check_fee_accounts(p: &mut Prepared, results: &mut Results) {
         results.add(
             ID,
             Status::Pass,
-            "Every mint has its Pipeline fee account.",
+            "Every mint Pipeline takes its fee in has its fee account.",
             details,
         );
     } else {

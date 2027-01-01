@@ -5,6 +5,7 @@ export * from './curve.js';
 export * from './discovery.js';
 export * from './events.js';
 export * from './fees.js';
+export * from './hooks.js';
 export * from './inspect.js';
 export * from './instructions.js';
 export * from './listing.js';

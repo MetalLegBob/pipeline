@@ -547,9 +547,9 @@ fn r05_money_owed_to_the_trader_and_paid_during_the_swap_counts_as_output() {
 
 const RENT_SYSVAR: Pubkey = client::pubkey!("SysvarRent111111111111111111111111111111111");
 /// Lamports per byte today, after SIMD-0438, and at half of today's.
-const RENT_NOW: u64 = 5_080;
+const RENT_NOW: u64 = 2_575;
 const RENT_RISEN: u64 = 6_960;
-const RENT_FALLEN: u64 = 2_540;
+const RENT_FALLEN: u64 = 1_287;
 
 fn set_rent(env: &mut Env, per_byte: u64) {
     let mut account = env.svm.get_account(&RENT_SYSVAR).expect("rent sysvar");

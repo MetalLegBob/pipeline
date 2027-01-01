@@ -17,10 +17,13 @@ import {
     TOKEN_2022_NATIVE_MINT_ADDRESS,
     cancelLaunch,
     claimAllocation,
+    claimBounty,
     claimCreatorFees,
     claimLeftover,
     createLaunch,
     curveForExistingMint,
+    CURVE_GRADUATION_BOUNTY_LAMPORTS,
+    curveBountyLeft,
     curveDeadline,
     curveForNewMint,
     curveGraduationClosesAt,
@@ -41,6 +44,7 @@ import {
     quoteVaultTopUp,
     redeem,
     refundPayout,
+    returnBounty,
     setFeeRecipient,
     solveCurveSplit,
     vaultPriceCheckAccounts,
@@ -133,7 +137,7 @@ async function build(fixture: FixtureInstruction): Promise<PipelineInstruction> 
                 curve,
                 curveAddress: address(i.curveAddress),
                 destination: address(i.destination),
-                hookAccounts: i.hookAccounts && toMetas(i.hookAccounts),
+                hookAccounts: toMetas(i.hookAccounts ?? []),
             });
         case 'cancelLaunch':
         case 'cancelLaunchWithHooks':
@@ -141,7 +145,7 @@ async function build(fixture: FixtureInstruction): Promise<PipelineInstruction> 
                 curve,
                 curveAddress: address(i.curveAddress),
                 destination: address(i.destination),
-                hookAccounts: i.hookAccounts && toMetas(i.hookAccounts),
+                hookAccounts: toMetas(i.hookAccounts ?? []),
             });
         case 'setFeeRecipient':
             return setFeeRecipient({
@@ -155,7 +159,7 @@ async function build(fixture: FixtureInstruction): Promise<PipelineInstruction> 
                 curve,
                 curveAddress: address(i.curveAddress),
                 destination: address(i.destination),
-                hookAccounts: i.hookAccounts && toMetas(i.hookAccounts),
+                hookAccounts: toMetas(i.hookAccounts ?? []),
             });
         case 'claimLeftover':
         case 'claimLeftoverWithHooks':
@@ -163,7 +167,7 @@ async function build(fixture: FixtureInstruction): Promise<PipelineInstruction> 
                 curve,
                 curveAddress: address(i.curveAddress),
                 destination: address(i.destination),
-                hookAccounts: i.hookAccounts && toMetas(i.hookAccounts),
+                hookAccounts: toMetas(i.hookAccounts ?? []),
             });
         case 'graduate':
         case 'graduateWithMarketInfo': {
@@ -191,6 +195,16 @@ async function build(fixture: FixtureInstruction): Promise<PipelineInstruction> 
                 marketInfoAccounts: i.marketInfoAccounts && toMetas(i.marketInfoAccounts),
             });
         }
+        case 'claimBounty':
+            return claimBounty({
+                curve,
+                curveAddress: address(i.curveAddress),
+                recipient: address(i.recipient),
+                graduatedProgram: address(i.graduatedProgram),
+                graduatedMarketState: address(i.graduatedMarketState),
+            });
+        case 'returnBounty':
+            return returnBounty({ curve, curveAddress: address(i.curveAddress) });
         case 'redeem':
             return redeem({
                 holder: address(i.holder),
@@ -207,6 +221,15 @@ async function build(fixture: FixtureInstruction): Promise<PipelineInstruction> 
 }
 
 describe('bonding curve', () => {
+    it('counts as bounty what a curve holds above its rent, up to one bounty', () => {
+        const rent = 4_000_000n;
+        expect(curveBountyLeft(rent, rent)).toBe(0n);
+        expect(curveBountyLeft(rent - 1n, rent)).toBe(0n);
+        expect(curveBountyLeft(rent + 7n, rent)).toBe(7n);
+        expect(curveBountyLeft(rent + CURVE_GRADUATION_BOUNTY_LAMPORTS, rent)).toBe(15_000_000n);
+        expect(curveBountyLeft(rent + 10n ** 9n, rent)).toBe(CURVE_GRADUATION_BOUNTY_LAMPORTS);
+    });
+
     it('uses the program id and discriminators the Rust crate does', () => {
         expect(CURVE_PROGRAM_ADDRESS).toBe(fixtures.programId);
         expect(hex(CURVE_ACCOUNT_DISCRIMINATOR)).toBe(fixtures.discriminators.curveAccount);
