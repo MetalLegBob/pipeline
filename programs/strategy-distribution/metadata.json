@@ -1,0 +1,33 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Distribution / Identity / Fair Launch Strategy",
+  "slug": "strategy-distribution",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "nfting_program": "14m2HBX8Y3FVNwdxGLhnDBHhsHG9QhjNfP7thXqm8iRb",
+    "launch_composer_program": "GW9GbUmt39QZ7spBxMWAESjGcbZmJZccvTQ93gCBpD68",
+    "bubblegum_program": "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY",
+    "ouija_group_program": "EsrqfUpGRmYppZJ6spQtQJ2QzdSCQHYhvYXXHgpBRqhG",
+    "ouija_repo": "https://github.com/staccDOTsol/ouija-solana-tor-identity-collapse",
+    "savings_wallet_repo": "https://github.com/staccDOTsol/savings-wallet",
+    "nfting_repo": "https://github.com/staccDOTsol/nfting"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "brickr SHA-256 Merkle pro-rata unlock claims and sticky redistribution rounds",
+    "launch-composer Nash-table fee splitter with exact conservation (sum == fee)",
+    "nfting deterministic Bubblegum cNFT rarity-threshold mint gate",
+    "SIMD-0385 TransactionV1 (0x81) envelope validation and Ouija Ed25519 to Tor v3 domain metadata hook"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent"
+  }
+}
