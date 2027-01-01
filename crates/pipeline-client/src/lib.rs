@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 pub use solana_instruction::{AccountMeta, Instruction};
 pub use solana_pubkey::{pubkey, Pubkey};
 
+pub mod curve;
 pub mod facts;
 pub mod hooks;
 pub mod metadata;

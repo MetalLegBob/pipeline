@@ -1,6 +1,7 @@
 export * from './forms.js';
 export * from './codecs.js';
 export * from './constants.js';
+export * from './curve.js';
 export * from './discovery.js';
 export * from './events.js';
 export * from './fees.js';
