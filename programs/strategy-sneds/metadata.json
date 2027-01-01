@@ -1,0 +1,37 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "sneds.fun / freemoney.fun Pinocchio Strategy Model",
+  "slug": "strategy-sneds",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow (staccDOTsol)",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "sneds_pinocchio_program": "2wC42SyLrdC5xSXsuUPzx6tPFaA8dTR7EPiAreeo7cbf",
+    "sneds_site": "https://sneds.fun",
+    "freemoney_site": "https://freemoney.fun",
+    "pipeline_program": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34",
+    "orca_whirlpool_program": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+    "stacc_fee_recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "quote_index_0",
+  "features": [
+    "N*N class composer routing across N classes (2..=8) with matrix weights in bps and exact conserved flow allocation",
+    "5-knob PDA cascade (K1..K5) with per-knob caps, cumulative cascade cap and chained program-derived addresses",
+    "Tag 12 AssertMinEv hard floor that reverts with MinEvNotMet when expected_out < min_ev",
+    "Tag 13 recursive referral tree split with sum(payouts) + dust == fee and root/unreferred residual defaulting to STACC_FEE_RECIPIENT",
+    "Tag 15 zero-oracle Whirlpool sqrt_price_x64 sanity band check against Orca global bounds and a configured reference band",
+    "Explicit transparent stacc protocol rake of 10 bps (0.10%) deducted in both pipeline_quote and pipeline_swap with net_out + rake == amount_in"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 10,
+    "percent": "0.10%",
+    "mode": "conserved_in_kind_transparent",
+    "deducted_in": ["quote", "swap"],
+    "conservation": "net_out + rake == amount_in",
+    "note": "Explicit transparent @staccoverflow protocol rake deducted inside both pipeline_quote and pipeline_swap. Floor rounding keeps rounding dust with the trader; unreferred referral residual defaults to this recipient."
+  }
+}
