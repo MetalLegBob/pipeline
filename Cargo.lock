@@ -2398,6 +2398,7 @@ dependencies = [
  "sha2 0.10.9",
  "solana-account",
  "solana-clock 3.2.1",
+ "solana-compute-budget",
  "solana-instruction 3.5.1",
  "solana-keypair",
  "solana-message 4.6.0",

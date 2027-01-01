@@ -33,8 +33,7 @@ fn bare_cp_market(env: &mut Env) -> (CpMarket, Pubkey, Pubkey) {
     }
     let creator = env.funded_keypair();
     let ix = cp_create_market_ix(&creator.pubkey(), &mint_a, &TOKEN, &mint_b, &TOKEN, 30);
-    env.send(&[compute_limit(), ix], &[&creator])
-        .expect("create_market");
+    env.send(&[ix], &[&creator]).expect("create_market");
     let pool = cp_pool(&mint_a, &mint_b, 30);
     let market = CpMarket {
         pool,

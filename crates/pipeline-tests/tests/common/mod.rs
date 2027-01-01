@@ -14,8 +14,9 @@ use pipeline_events::PipelineEvent;
 use pipeline_strategy_interface as psi;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
+use solana_transaction::{Transaction, TransactionError};
 
+pub const COMPUTE_BUDGET: Pubkey = client::pubkey!("ComputeBudget111111111111111111111111111111");
 pub const LISTING_FEE: u64 = 10_000_000;
 pub const SOL: u64 = 1_000_000_000;
 /// Generous cap on the SOL a strategy's market setup may take from the creator.
@@ -116,24 +117,9 @@ impl Env {
 
     /// Sends a transaction paid for by the admin, with extra signers.
     pub fn send(&mut self, instructions: &[Instruction], signers: &[&Keypair]) -> TxResult {
-        self.svm.expire_blockhash();
         let mut all: Vec<&Keypair> = vec![&self.admin];
         all.extend_from_slice(signers);
-        let tx = Transaction::new_signed_with_payer(
-            instructions,
-            Some(&self.admin.pubkey()),
-            &all,
-            self.svm.latest_blockhash(),
-        );
-        // LiteSVM accepts oversized transactions; real validators don't.
-        let size = bincode::serialize(&tx)
-            .map(|b| b.len())
-            .unwrap_or(usize::MAX);
-        assert!(
-            size <= MAX_TRANSACTION_SIZE,
-            "transaction is {size} bytes, over Solana's {MAX_TRANSACTION_SIZE}-byte limit"
-        );
-        self.svm.send_transaction(tx)
+        send_with_room(&mut self.svm, instructions, &all).0
     }
 
     /// Sends a transaction paid for by `payer` (not the admin), with extra signers, as a
@@ -144,23 +130,9 @@ impl Env {
         instructions: &[Instruction],
         signers: &[&Keypair],
     ) -> TxResult {
-        self.svm.expire_blockhash();
         let mut all: Vec<&Keypair> = vec![payer];
         all.extend_from_slice(signers);
-        let tx = Transaction::new_signed_with_payer(
-            instructions,
-            Some(&payer.pubkey()),
-            &all,
-            self.svm.latest_blockhash(),
-        );
-        let size = bincode::serialize(&tx)
-            .map(|b| b.len())
-            .unwrap_or(usize::MAX);
-        assert!(
-            size <= MAX_TRANSACTION_SIZE,
-            "transaction is {size} bytes, over Solana's {MAX_TRANSACTION_SIZE}-byte limit"
-        );
-        self.svm.send_transaction(tx)
+        send_with_room(&mut self.svm, instructions, &all).0
     }
 
     /// Deploys a strategy program with `owner` as its upgrade authority.
@@ -683,18 +655,68 @@ pub fn cp_deposit_ix(
     Instruction::new_with_bytes(CP_PROGRAM_ID, &data, accounts)
 }
 
-/// Raises the compute limit. Creating a market derives many addresses, and random ones are
-/// now and then slow enough to find to pass the default limit of 200,000.
+/// Raises the compute limit as far as it goes.
 pub fn compute_limit() -> Instruction {
     let mut data = vec![2];
     data.extend_from_slice(&1_400_000u32.to_le_bytes());
-    Instruction::new_with_bytes(
-        "ComputeBudget111111111111111111111111111111"
-            .parse()
-            .unwrap(),
-        &data,
-        vec![],
-    )
+    Instruction::new_with_bytes(COMPUTE_BUDGET, &data, vec![])
+}
+
+/// The size of a transaction paid for by the first of `signers`, and that transaction.
+fn signed(
+    svm: &LiteSVM,
+    instructions: &[Instruction],
+    signers: &[&Keypair],
+) -> (usize, Transaction) {
+    let payer = signers[0].pubkey();
+    let blockhash = svm.latest_blockhash();
+    let tx = Transaction::new_signed_with_payer(instructions, Some(&payer), signers, blockhash);
+    let size = bincode::serialize(&tx).map_or(usize::MAX, |bytes| bytes.len());
+    (size, tx)
+}
+
+/// Sends a transaction paid for by the first of `signers`, and returns its account keys too.
+///
+/// The tests use random addresses, and now and then one is slow enough to derive to pass the
+/// default compute limit of 200,000. So unless `instructions` set a limit, this raises it, if
+/// that fits. The result is as if it hadn't: the extra instruction isn't counted.
+pub fn send_with_room(
+    svm: &mut LiteSVM,
+    instructions: &[Instruction],
+    signers: &[&Keypair],
+) -> (TxResult, Vec<Pubkey>) {
+    svm.expire_blockhash();
+    if instructions.iter().all(|i| i.program_id != COMPUTE_BUDGET) {
+        let with_limit = [&[compute_limit()], instructions].concat();
+        let (size, tx) = signed(svm, &with_limit, signers);
+        if size <= MAX_TRANSACTION_SIZE {
+            let keys = tx.message.account_keys.clone();
+            let result = match svm.send_transaction(tx) {
+                Ok(mut meta) => {
+                    meta.inner_instructions.remove(0);
+                    Ok(meta)
+                }
+                Err(mut failed) => {
+                    if let TransactionError::InstructionError(index, _) = &mut failed.err {
+                        *index -= 1;
+                    }
+                    if !failed.meta.inner_instructions.is_empty() {
+                        failed.meta.inner_instructions.remove(0);
+                    }
+                    Err(failed)
+                }
+            };
+            return (result, keys);
+        }
+    }
+    let (size, tx) = signed(svm, instructions, signers);
+    // LiteSVM accepts oversized transactions; real validators don't.
+    assert!(
+        size <= MAX_TRANSACTION_SIZE,
+        "transaction is {size} bytes, over Solana's {MAX_TRANSACTION_SIZE}-byte limit"
+    );
+    let keys = tx.message.account_keys.clone();
+    (svm.send_transaction(tx), keys)
 }
 
 /// Registers the CP strategy (if needed), creates a market between two new mints, its
@@ -750,8 +772,7 @@ pub fn setup_cp_market_with_mints(
         &token_program_b,
         fee_bps,
     );
-    env.send(&[compute_limit(), ix], &[&creator])
-        .expect("create_market");
+    env.send(&[ix], &[&creator]).expect("create_market");
 
     let pool = cp_pool(&mint_a, &mint_b, fee_bps);
     let market_address = pda::market(&CP_PROGRAM_ID, &pool);

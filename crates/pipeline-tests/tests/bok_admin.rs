@@ -13,7 +13,6 @@ use pipeline_events::PipelineEvent;
 use proptest::prelude::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
 
 /// `MAX_LISTING_FEE_LAMPORTS` in programs/pipeline/src/lib.rs.
 const MAX_FEE: u64 = 10_000_000_000;
@@ -268,17 +267,9 @@ fn send_with_keys(
     instructions: &[Instruction],
     signers: &[&Keypair],
 ) -> (TxResult, Vec<Pubkey>) {
-    env.svm.expire_blockhash();
     let mut all: Vec<&Keypair> = vec![&env.admin];
     all.extend_from_slice(signers);
-    let tx = Transaction::new_signed_with_payer(
-        instructions,
-        Some(&env.admin.pubkey()),
-        &all,
-        env.svm.latest_blockhash(),
-    );
-    let keys = tx.message.account_keys.clone();
-    (env.svm.send_transaction(tx), keys)
+    send_with_room(&mut env.svm, instructions, &all)
 }
 
 /// System-program transfers among the transaction's inner instructions, as

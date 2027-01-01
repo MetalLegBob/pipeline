@@ -14,7 +14,6 @@ use common::*;
 use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
 
 const TOKEN: Pubkey = client::TOKEN_PROGRAM_ID;
 const EVIL_ID: Pubkey = client::pubkey!("Dyn7Jwr9xtQxs4Nyiun58mTAh278SXyqWFX6331uvT72");
@@ -371,14 +370,7 @@ fn h003_creator_as_fee_payer_emptied_by_fee_and_router_is_not_forwarded() {
         allowance,
         approve_tail(&creator.pubkey(), &tokens),
     );
-    env.svm.expire_blockhash();
-    let tx = Transaction::new_signed_with_payer(
-        &[ix],
-        Some(&creator.pubkey()),
-        &[&creator],
-        env.svm.latest_blockhash(),
-    );
-    let result = env.svm.send_transaction(tx);
+    let result = env.send_paid_by(&creator, &[ix], &[]);
     if let Ok(meta) = &result {
         panic!(
             "H003: creator-as-fee-payer create_market succeeded:\n{}",

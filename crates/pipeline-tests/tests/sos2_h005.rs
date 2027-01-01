@@ -10,7 +10,6 @@ use pipeline_client::{self as client, pda, Instruction, Pubkey};
 use pipeline_events::PipelineEvent;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
 
 /// `8 + Strategy::INIT_SPACE` in programs/pipeline/src/lib.rs.
 const STRATEGY_SPACE: usize = 8 + 32 + 4 + 200 + 1 + 8 + 8 + 1;
@@ -70,17 +69,9 @@ fn send_with_keys(
     instructions: &[Instruction],
     signers: &[&Keypair],
 ) -> (TxResult, Vec<Pubkey>) {
-    env.svm.expire_blockhash();
     let mut all: Vec<&Keypair> = vec![&env.admin];
     all.extend_from_slice(signers);
-    let tx = Transaction::new_signed_with_payer(
-        instructions,
-        Some(&env.admin.pubkey()),
-        &all,
-        env.svm.latest_blockhash(),
-    );
-    let keys = tx.message.account_keys.clone();
-    (env.svm.send_transaction(tx), keys)
+    send_with_room(&mut env.svm, instructions, &all)
 }
 
 /// Every lamport-moving System instruction (CreateAccount = 0, Transfer = 2) among the

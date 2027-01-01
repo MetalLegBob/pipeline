@@ -20,7 +20,6 @@ use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
 use solana_account::Account;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
 
 const TOKEN: Pubkey = client::TOKEN_PROGRAM_ID;
 const EVIL_ID: Pubkey = client::pubkey!("Dyn7Jwr9xtQxs4Nyiun58mTAh278SXyqWFX6331uvT72");
@@ -146,14 +145,7 @@ fn swap_ix(
 
 /// Sends with `payer` as the transaction fee payer (and only signer besides `extra`).
 fn send_paid_by(env: &mut Env, ixs: &[Instruction], payer: &Keypair) -> TxResult {
-    env.svm.expire_blockhash();
-    let tx = Transaction::new_signed_with_payer(
-        ixs,
-        Some(&payer.pubkey()),
-        &[payer],
-        env.svm.latest_blockhash(),
-    );
-    env.svm.send_transaction(tx)
+    send_with_room(&mut env.svm, ixs, &[payer]).0
 }
 
 /// The safe outcome: the transaction fails and its logs (or error) contain `needle`.

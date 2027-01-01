@@ -34,6 +34,8 @@ pipeline-cpi = { path = "../../programs/pipeline-cpi" }
 proptest = "1"
 # v0 transactions with address lookup tables (router_batch tests).
 solana-message = "=4.6.0"
+# A compute limit for tests that count every account of a transaction.
+solana-compute-budget = "=4.3.2"
 # Changing the rent in tests.
 solana-rent = "4.4.0"
 # A recent slot for creating lookup tables through the real program.

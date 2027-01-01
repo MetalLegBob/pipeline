@@ -277,7 +277,7 @@ fn pools_cannot_be_blocked_and_fee_tiers_are_separate() {
     let creator = env.funded_keypair();
     for fee in [30u16, 100] {
         let ix = cp_create_market_ix(&creator.pubkey(), &mint_a, &TOKEN, &mint_b, &TOKEN, fee);
-        env.send(&[compute_limit(), ix], &[&creator]).unwrap();
+        env.send(&[ix], &[&creator]).unwrap();
     }
     assert_ne!(
         cp_pool(&mint_a, &mint_b, 30),

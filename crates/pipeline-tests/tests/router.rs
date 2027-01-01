@@ -111,7 +111,7 @@ fn a_frozen_router_keeps_trading_and_its_config_admin() {
         &TOKEN,
         30,
     );
-    env.send(&[compute_limit(), create], &[&creator])
+    env.send(&[create], &[&creator])
         .expect("create_market on a frozen router");
 
     let admin = env.admin.pubkey();

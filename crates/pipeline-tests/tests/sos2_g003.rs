@@ -46,6 +46,7 @@ mod common;
 use common::*;
 use litesvm::types::FailedTransactionMetadata;
 use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
+use solana_compute_budget::compute_budget::ComputeBudget;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 use solana_transaction::{InstructionError, Transaction, TransactionError};
@@ -113,6 +114,10 @@ struct World {
 
 fn world() -> World {
     let mut env = Env::new();
+    // A slow address search must not pass the default compute limit, and an instruction that
+    // raises it would take one of the 64 accounts these tests count.
+    env.svm =
+        std::mem::take(&mut env.svm).with_compute_budget(ComputeBudget::new_with_defaults(false));
     let mint_a = hooked_mint(&mut env);
     let mint_b = env.create_mint(&TOKEN, 6, None, None);
     let market = setup_cp_market_with_mints(

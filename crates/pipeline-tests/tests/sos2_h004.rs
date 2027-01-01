@@ -32,7 +32,6 @@ use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
 use solana_account::Account;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
 
 const TOKEN: Pubkey = client::TOKEN_PROGRAM_ID;
 const EVIL_ID: Pubkey = client::pubkey!("Dyn7Jwr9xtQxs4Nyiun58mTAh278SXyqWFX6331uvT72");
@@ -150,27 +149,6 @@ fn system_transfer(from: &Pubkey, to: &Pubkey, lamports: u64) -> Instruction {
     )
 }
 
-/// Sends a transaction paid for by `payer` (not the admin).
-fn send_paid_by(
-    env: &mut Env,
-    payer: &Keypair,
-    instructions: &[Instruction],
-    signers: &[&Keypair],
-) -> TxResult {
-    env.svm.expire_blockhash();
-    let mut all: Vec<&Keypair> = vec![payer];
-    all.extend_from_slice(signers);
-    let tx = Transaction::new_signed_with_payer(
-        instructions,
-        Some(&payer.pubkey()),
-        &all,
-        env.svm.latest_blockhash(),
-    );
-    let size = bincode::serialize(&tx).unwrap().len();
-    assert!(size <= MAX_TRANSACTION_SIZE, "transaction is {size} bytes");
-    env.svm.send_transaction(tx)
-}
-
 fn expect_ok(result: TxResult, what: &str) {
     if let Err(e) = result {
         panic!(
@@ -217,7 +195,7 @@ fn h004_control_funded_fee_payer_is_not_forwarded() {
         SOL / 10,
         approve_tail(&payer.pubkey(), &tokens, false),
     );
-    let result = send_paid_by(&mut env, &payer, &[ix], &[&creator]);
+    let result = env.send_paid_by(&payer, &[ix], &[&creator]);
     assert_eq!(delegate_of(&env, &tokens), None);
     assert_fails_with(result, "signer privilege escalated");
 }
@@ -263,7 +241,7 @@ fn h004_a_fee_payer_emptied_by_the_fee_looks_fresh_accepted() {
         approve_tail(&probe.pubkey(), &probe_tokens, false),
     );
     expect_ok(
-        send_paid_by(&mut env, &probe, &[ix], &[&probe_creator]),
+        env.send_paid_by(&probe, &[ix], &[&probe_creator]),
         "honest create_market paid by a fee payer holding exactly the fee",
     );
     assert_eq!(env.lamports(&probe.pubkey()), 0);
@@ -279,7 +257,7 @@ fn h004_a_fee_payer_emptied_by_the_fee_looks_fresh_accepted() {
         approve_tail(&payer.pubkey(), &tokens, false),
     );
     expect_ok(
-        send_paid_by(&mut env, &payer, &[ix], &[&creator]),
+        env.send_paid_by(&payer, &[ix], &[&creator]),
         "mode-7 create_market with the fee-drained payer as authority",
     );
     assert_eq!(
@@ -310,7 +288,7 @@ fn h004_d_fee_payer_emptied_by_send_max_looks_fresh_accepted() {
             SOL / 10,
             approve_tail(&wallet.pubkey(), &tokens, false),
         );
-        let result = send_paid_by(env, &wallet, &[fund, create], &[&creator]);
+        let result = env.send_paid_by(&wallet, &[fund, create], &[&creator]);
         (result, wallet.pubkey(), tokens, evil.state)
     };
 

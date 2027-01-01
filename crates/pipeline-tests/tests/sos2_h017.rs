@@ -272,7 +272,7 @@ fn h017_victim_init_refuses_foreign_market_signer_and_leaves_no_state() {
     let creator = w.env.funded_keypair();
     let ix = cp_create_market_ix(&creator.pubkey(), &mint_a, &TOKEN, &mint_b, &TOKEN, FEE_BPS);
     w.env
-        .send(&[compute_limit(), ix], &[&creator])
+        .send(&[ix], &[&creator])
         .expect("control: router create_market for the same mints succeeds");
     assert_eq!(
         cp_stored_signer(&w.env, &pool),

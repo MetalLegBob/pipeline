@@ -9,7 +9,6 @@ use pipeline_client::{self as client, pda, AccountMeta, Instruction, Pubkey};
 use pipeline_events::PipelineEvent;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use solana_transaction::Transaction;
 
 const TOKEN: Pubkey = client::TOKEN_PROGRAM_ID;
 const EVIL_ID: Pubkey = client::pubkey!("Dyn7Jwr9xtQxs4Nyiun58mTAh278SXyqWFX6331uvT72");
@@ -120,17 +119,9 @@ fn send_with_keys(
     instructions: &[Instruction],
     signers: &[&Keypair],
 ) -> (TxResult, Vec<Pubkey>) {
-    env.svm.expire_blockhash();
     let mut all: Vec<&Keypair> = vec![&env.admin];
     all.extend_from_slice(signers);
-    let tx = Transaction::new_signed_with_payer(
-        instructions,
-        Some(&env.admin.pubkey()),
-        &all,
-        env.svm.latest_blockhash(),
-    );
-    let keys = tx.message.account_keys.clone();
-    (env.svm.send_transaction(tx), keys)
+    send_with_room(&mut env.svm, instructions, &all)
 }
 
 /// System-program transfers among the inner instructions, as (from, to, lamports).
