@@ -683,6 +683,20 @@ pub fn cp_deposit_ix(
     Instruction::new_with_bytes(CP_PROGRAM_ID, &data, accounts)
 }
 
+/// Raises the compute limit. Creating a market derives many addresses, and random ones are
+/// now and then slow enough to find to pass the default limit of 200,000.
+pub fn compute_limit() -> Instruction {
+    let mut data = vec![2];
+    data.extend_from_slice(&1_400_000u32.to_le_bytes());
+    Instruction::new_with_bytes(
+        "ComputeBudget111111111111111111111111111111"
+            .parse()
+            .unwrap(),
+        &data,
+        vec![],
+    )
+}
+
 /// Registers the CP strategy (if needed), creates a market between two new mints, its
 /// fee accounts, and deposits `reserve_a`/`reserve_b` of liquidity.
 pub fn setup_cp_market(
@@ -736,7 +750,8 @@ pub fn setup_cp_market_with_mints(
         &token_program_b,
         fee_bps,
     );
-    env.send(&[ix], &[&creator]).expect("create_market");
+    env.send(&[compute_limit(), ix], &[&creator])
+        .expect("create_market");
 
     let pool = cp_pool(&mint_a, &mint_b, fee_bps);
     let market_address = pda::market(&CP_PROGRAM_ID, &pool);

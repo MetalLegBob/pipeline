@@ -25,7 +25,8 @@ fn create_empty_pool(
     fee_bps: u16,
 ) -> CpMarket {
     let ix = cp_create_market_ix(&creator.pubkey(), &mint_a, &TOKEN, &mint_b, &TOKEN, fee_bps);
-    env.send(&[ix], &[creator]).expect("create_market");
+    env.send(&[compute_limit(), ix], &[creator])
+        .expect("create_market");
     let pool = cp_pool(&mint_a, &mint_b, fee_bps);
     let market_address = pda::market(&CP_PROGRAM_ID, &pool);
     let payer = env.admin.pubkey();
@@ -256,7 +257,7 @@ fn run_squat(squat_a: u64, squat_b: u64, victim: u64) -> (i128, u64, u64) {
     assert_eq!(env.lamports(&creator.pubkey()), before_sol);
     // ... and another fee tier is open to them, so squatting blocks nothing.
     let ix = cp_create_market_ix(&creator.pubkey(), &mint_a, &TOKEN, &mint_b, &TOKEN, 31);
-    env.send(&[ix], &[&creator])
+    env.send(&[compute_limit(), ix], &[&creator])
         .expect("another fee tier is free");
 
     // Squatter sets the opening ratio. (An empty pool cannot be priced: one-sided

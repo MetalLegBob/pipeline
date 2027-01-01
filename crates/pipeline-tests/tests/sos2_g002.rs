@@ -156,7 +156,8 @@ fn create_cp_market(env: &mut Env, mint_a: Pubkey, tp_a: Pubkey, mint_b: Pubkey)
         &TOKEN,
         CP_FEE_BPS,
     );
-    env.send(&[ix], &[&creator]).expect("create_market works");
+    env.send(&[compute_limit(), ix], &[&creator])
+        .expect("create_market works");
     let pool = cp_pool(&mint_a, &mint_b, CP_FEE_BPS);
     CpMarket {
         pool,
