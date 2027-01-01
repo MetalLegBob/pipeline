@@ -1,0 +1,44 @@
+[workspace]
+
+[package]
+name = "strategy-orca"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Pipeline strategy adapter for Orca Whirlpools (canonical pools and stacc-controlled pinned WhirlpoolsConfig mode)"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "strategy_orca"
+
+[features]
+default = []
+no-entrypoint = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+borsh = { version = "1.8", features = ["derive"] }
+pipeline-strategy-interface = { path = "../pipeline-strategy-interface" }
+sha2 = "0.10"
+solana-account-info = "3"
+solana-address = "2"
+solana-cpi = "3"
+solana-get-sysvar = "1"
+solana-instruction = "3"
+solana-msg = "3"
+solana-program-entrypoint = "3"
+solana-program-error = "3"
+solana-pubkey = { version = "3", features = ["curve25519", "sha2"] }
+
+[dev-dependencies]
+bs58 = "0.5"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1

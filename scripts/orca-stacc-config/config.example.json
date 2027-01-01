@@ -1,0 +1,61 @@
+{
+  "schema": "orca-stacc-config/1",
+  "cluster": "mainnet-beta",
+  "whirlpool_program_id": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+  "pipeline_program_id": "PiPEf4fFBpYXCtgfiWgVWzZNXnq2wZ7bnXidJCTwf34",
+  "strategy_program_id": "orcaStr111111111111111111111111111111111111",
+  "funder": "11111111111111111111111111111111",
+  "config": {
+    "mode": "canonical-admin-delegated",
+    "address": "2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ",
+    "fee_authority": "11111111111111111111111111111111",
+    "collect_protocol_fees_authority": "11111111111111111111111111111111",
+    "reward_emissions_super_authority": "11111111111111111111111111111111",
+    "default_protocol_fee_rate": 100,
+    "enable_config_extension": true,
+    "token_badge_authority": "11111111111111111111111111111111",
+    "access_guard": null
+  },
+  "fee_tiers": [
+    { "tick_spacing": 1, "default_fee_rate": 100, "label": "LST/SOL ultra-tight 1bp" },
+    { "tick_spacing": 8, "default_fee_rate": 400, "label": "Pegged 4bp" },
+    { "tick_spacing": 64, "default_fee_rate": 3000, "label": "Standard 30bp" }
+  ],
+  "token_badges": [
+    "So11111111111111111111111111111111111111112"
+  ],
+  "pools": [
+    {
+      "name": "canonical-sol-usdc-ts64",
+      "adapter_mode": "canonical",
+      "whirlpool_address": "HJPjoWUrhoZzkNfRpHuieeFk9WcZWjwy6PBjZ81ngndJ",
+      "whirlpool_program_id": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+      "whirlpools_config": "2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ",
+      "mint_a": "So11111111111111111111111111111111111111112",
+      "mint_b": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "token_program_a": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "token_program_b": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "tick_spacing": 64,
+      "initial_sqrt_price_x64": "18446744073709551616"
+    },
+    {
+      "name": "stacc-lst-sol-ts1-pinned",
+      "adapter_mode": "pinned-config",
+      "whirlpool_program_id": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+      "whirlpools_config": "2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ",
+      "mint_a": "So11111111111111111111111111111111111111112",
+      "mint_b": "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+      "token_program_a": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "token_program_b": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "tick_spacing": 1,
+      "min_tick_spacing": 1,
+      "max_tick_spacing": 8,
+      "max_fee_rate": 1000,
+      "max_protocol_fee_rate": 500,
+      "expected_reward_authority": "11111111111111111111111111111111",
+      "access_guard": null,
+      "initial_sqrt_price_x64": "19369081277395029196",
+      "override_fee_rate": 100
+    }
+  ]
+}
