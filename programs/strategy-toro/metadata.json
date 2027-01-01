@@ -1,0 +1,48 @@
+{
+  "schema": "pipeline.strategy-metadata.v1",
+  "name": "Toro Protocol / ToroSOL v3 (Atlas Carry)",
+  "description": "ToroSOL v3 Pipeline strategy combining Toro Protocol appreciating-floor mechanics, the ToroSOL mint, Sanctum stake-pool NAV, a 0 bps calm fee floor with quadratic bot ratchet, and the Atlas carry module for CLMM deadzone sizing, 3-pool triangle closure, cross-LST dislocation, and BlenderVaults hedge interop.",
+  "slug": "strategy-toro",
+  "license": "Apache-2.0",
+  "author": "@staccoverflow",
+  "audits": 0,
+  "status": "prototype_host_tested_unaudited",
+  "mainnet_references": {
+    "toro_protocol_program": "toroWtvp7DNVwSBp3RiYf3g8yydrmRUgmmvfHkwBbqG",
+    "torosol_mint": "Gmd2K22WVRjhMH7eFfAWNa2y782zKSgHcgd8Gd457Mzt",
+    "sanctum_stake_pool_program": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY"
+  },
+  "market_state": "pda",
+  "supports_exact_out": false,
+  "fee_mint": "underlying_index_0",
+  "t22_native_metadata": true,
+  "atlas_carry": {
+    "calm_base_bps": 0,
+    "quadratic_bot_ratchet": true,
+    "clmm_deadzone_sizing": "tight_vs_wide_break_even_checked_u128",
+    "triangle_arb_detection": "three_pool_net_of_fee_closure_bps",
+    "cross_lst_nav": "sanctum_stake_pool_q64_dislocation",
+    "blender_hedge_hook": "f_lp_plus_f_perp_equals_10000",
+    "t22_native_metadata": true
+  },
+  "features": [
+    "ToroSOL v3 Atlas carry module (v3_carry)",
+    "0 bps calm floor via v3_calm_preset with quadratic PR #1508 bot ratchet",
+    "CLMM tight-vs-wide break-even deadzone sizing with checked u128 math",
+    "3-pool triangle_closure_bps net-of-fee arb cycle detection",
+    "Cross-LST DEX vs Sanctum stake-pool NAV dislocation in Q64",
+    "BlenderInterop hedge ratio hook conserving f_lp + f_perp == 10000",
+    "T22 native metadata flag",
+    "PR #694 exact escrow/supply appreciating-floor pricing",
+    "Anti-inflation min_initial_wrap guard",
+    "60/40 burn-vs-POL toll waterfall",
+    "Token-2022 TransferFeeConfig net-delta safety"
+  ],
+  "stacc_rake": {
+    "recipient": "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth",
+    "bps": 5,
+    "percent": "0.05%",
+    "mode": "conserved_in_kind_transparent",
+    "note": "Explicit author/protocol rake (conserved: net + rake == gross); lower than legacy 20 bps protocol fee."
+  }
+}
